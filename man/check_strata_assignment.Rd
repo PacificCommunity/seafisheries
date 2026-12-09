@@ -49,9 +49,11 @@ for it. This is the raised situation: missing variables and mixing.
 \seealso{
 Other fisheries assignment:
 \code{\link[=apply_clusters]{apply_clusters()}},
+\code{\link[=assign_fisheries]{assign_fisheries()}},
 \code{\link[=assign_records]{assign_records()}},
 \code{\link[=assignment_vars]{assignment_vars()}},
 \code{\link[=check_assignment]{check_assignment()}},
-\code{\link[=fit_assignment]{fit_assignment()}}
+\code{\link[=fit_assignment]{fit_assignment()}},
+\code{\link[=set_fisheries]{set_fisheries()}}
 }
 \concept{fisheries assignment}
