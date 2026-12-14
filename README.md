@@ -4,42 +4,78 @@
 <!-- badges: start -->
 <!-- badges: end -->
 
-The goal of seafisheries is to ...
+`seafisheries` turns raw Pacific tuna fisheries data (catch-effort and
+length-frequency) into the fisheries input files of the SEAPODYM model.
 
+It provides:
 
-## Getting started
+- **Cleaning**: coordinate conversion to decimal degrees, removal of invalid,
+  duplicated, zero-catch, zero-effort and outlying records, Pacific and
+  temperature masks, gear-specific checks (hooks between floats for longline,
+  school association for purse seine), length code standardisation.
+- **Fisheries definition**: assignment of longline records to fisheries from a
+  clustering made with [longlineTypology](https://github.com/PacificCommunity/longlineTypology),
+  including records with missing variables and the difference between raised
+  and operational data.
+- **Outlier filtering**: Hampel filters on catch-effort and length-frequency data.
+- **SEAPODYM formatting**: model grid and mask, catch-effort (`format_EC()`)
+  and length-frequency (`format_LF()`) text files, and PDF reports to check
+  the processing and the final files.
 
-Vignettes are the main entry point for this package. They are designed to be
-run in order and each one produces objects used by the next.
+Data handling for each species and gear is written as Quarto workflows in
+`workflows/`, which call the package functions.
 
-To access the vignettes after installing the package:
+## Installation
+
 ```r
-# List available vignettes
-vignette(package = "seafisheries")
-
-# Open a specific vignette
-vignette("setup", package = "seafisheries")
+# install.packages("remotes")
+remotes::install_github("PacificCommunity/seafisheries")
 ```
 
-Alternatively, open the `.qmd` files directly in RStudio from the `vignettes/`
-folder and run them interactively block by block.
+`longlineTypology` is installed with it (`Remotes` field of `DESCRIPTION`).
+The PDF reports need `rmarkdown` and a LaTeX installation. Downloading the raw
+data needs `DBI`, `odbc` and access to the SPC SQL Server database.
 
-### Vignette order
+## Example: albacore workflow
 
-| # | File | Description |
-|---|------|-------------|
-| 01 | `setup.qmd` | Load spatial masks and set up the environment. Run this first. |
-| 02 | `operational_data.qmd` | Clean and format raw fisheries logbook data. |
-| 03 | `clusters.qmd` | Cluster cleaned data to identify fishing strategies. |
+The albacore workflow is in `workflows/alb/`, with its parameters in
+`workflows/config/config_alb.R` (stock domain, thresholds, file paths,
+clustering scenario, SEAPODYM grid). Run every step from the package root:
+paths are built with `here::here()`. Data are written to `data-raw/`, which is
+not tracked by git.
 
-### Installation
-```r
-remotes::install_github("PacificCommunity/seafisheries",
-                          build_vignettes = TRUE)
+1. **Download the raw data**: `workflows/sql_queries.R` writes one RDS file
+   per query to `data-raw/sql/<request_tag>/`. Set `request_tag` in
+   `config_alb.R` to that folder.
+2. **Process the longline data**: render `workflows/alb/longline.qmd`
+   (cleaning, matching of length samples to catch-effort records).
+3. **Cluster the longline records** with `longlineTypology`, then copy its
+   `cluster_diagnostics.RDS` to the path set by `cluster_file` in the config.
+4. **Define the longline fisheries**: render `workflows/alb/LL_fisheries.qmd`.
+5. **Process the other gears**: render `workflows/alb/other.qmd`.
+6. **Write the SEAPODYM files**: render `workflows/alb/format_seapodym.qmd`.
+
+```bash
+quarto render workflows/alb/longline.qmd
+quarto render workflows/alb/LL_fisheries.qmd
+quarto render workflows/alb/other.qmd
+quarto render workflows/alb/format_seapodym.qmd
 ```
 
-TODO
+Each workflow renders a PDF that reports how many records every step removed.
 
-need to load mutate function and ggplot
+The package functions can also be used alone, for example:
 
-are coordinates exact or south west corner?
+```r
+library(seafisheries)
+
+df <- data.frame(latitude  = c("4530S", "1000S"),
+                 longitude = c("17025E", "15030.000W"),
+                 E = c(2000, 0), alb_n = c(15, 3))
+
+df <- convert_coordinates_df(df)              # decimal degrees, 0-360 longitudes
+df <- remove_dummy_fisheries(df, "alb_n", "E") # catch without effort
+df$latCent <- roundTo.5(df$latitude)          # 1 deg cell centres
+df$lonCent <- roundTo.5(df$longitude)
+```
+
