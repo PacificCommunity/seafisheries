@@ -139,7 +139,8 @@ bin_len     <- 1
 length_bins <- as.character(seq(min_len, max_len, by = bin_len))
 
 # Gear outputs, in fishery order. Missing files are skipped (with a message).
-# Fishery labels: gear code + number, numbered across gears in this order.
+# Fishery labels: gear code of the records (gr) + number, numbered across the
+# groups in this order.
 seapodym_inputs <- list(
 	L = list(ec = file.path(save_folder, "LL_fisheries", fisheries_tag,
 							c("LL_EC_hampel_opr.RDS", "LL_EC_hampel_raidelta.RDS")),

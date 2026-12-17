@@ -55,8 +55,9 @@ inYears <- function(yr) yr >= yr_from & yr <= yr_to
 
 # EC data
 
-Fisheries are numbered across gears in the order of `seapodym_inputs`
-(gear group + number). The dummy fishery D comes last: catch without effort of
+Each fishery is named after its gear and a number (L1, G8, T9). The numbers
+follow each other without gaps, across the groups of `seapodym_inputs` and in
+their order. The dummy fishery D comes last: catch without effort of
 every gear and catch of the other gears not in `oth_fisheries`, written with
 effort 0 (catch removal only). It has no Hampel filter and no length data.
 
@@ -97,21 +98,21 @@ names(dummy_tab)[3] <- paste(species, "catch (mt)")
 ktab(dummy_tab, caption = "Dummy fishery D by origin")
 if (nrow(CE_dummy)) CE_list[["D"]] <- CE_dummy |> mutate(f = 1, gr = "D", gear = "D") |> dplyr::select(-source)
 
-# fishery labels: gear code + number, numbered in the order of the gears
-offset <- 0
-corresp_fisheries <- NULL
-for (g in names(CE_list)) {
-	fs <- sort(unique(CE_list[[g]]$f))
-	corresp_fisheries <- bind_rows(corresp_fisheries,
-		data.frame(gear = g, f = fs, f2 = paste0(g, seq_along(fs) + offset)))
-	offset <- offset + length(fs)
-}
+# fishery labels: gear code (gr) + number, numbered in the order of the groups
+corresp_fisheries <- bind_rows(lapply(names(CE_list), function(g)
+	CE_list[[g]] |> distinct(f, gr) |> arrange(f) |> mutate(gear = g)))
+several_gears <- corresp_fisheries |> count(gear, f) |> filter(n > 1)
+if (nrow(several_gears))
+	stop("Fisheries with several gear codes (gr): ", paste(several_gears$gear, several_gears$f, collapse = ", "))
+corresp_fisheries <- corresp_fisheries |>
+	mutate(number = row_number(), f2 = paste0(gr, number)) |>
+	dplyr::select(gear, f, gr, number, f2)
 fisheries <- corresp_fisheries$f2
 nb_f <- length(fisheries)
 
 CE_all <- bind_rows(lapply(CE_list, function(d)
 	d |> dplyr::select(gear, f, yr, mm, dd, gr, lat, lon, res, E, C))) |>
-	left_join(corresp_fisheries, by = c("gear", "f")) |>
+	left_join(corresp_fisheries |> dplyr::select(gear, f, f2), by = c("gear", "f")) |>
 	filter(inYears(yr))
 
 n_before <- CE_all |> group_by(f2) |> summarise(records_in = n(), catch_in = sum(C), .groups = "drop")
@@ -143,6 +144,31 @@ mask_txt <- sprintf("Mask: %s records and %s mt of %s catch removed (on land or 
 
 Catch-effort file: `r basename(file_CE)`. `r mask_txt`
 
+## Origin of the fisheries
+
+Number of each fishery in the files above and in the processing documents
+(`processed_f`), where the numbers can have gaps. For longline, the cluster and
+the other columns come from `LL_fisheries_table.RDS`. The table is saved with the
+SEAPODYM files.
+
+```{r fisheries_key}
+fisheries_key <- corresp_fisheries |>
+	transmute(fishery = f2, number, gear = gr, group = gear, processed_f = ifelse(gear == "D", NA, f))
+
+ll_table <- file.path(save_folder, "LL_fisheries", fisheries_tag, "LL_fisheries_table.RDS")
+if (file.exists(ll_table)) {
+	ll_key <- readRDS(ll_table) |>
+		dplyr::select(processed_f = f, any_of(c("type", "period", "cluster"))) |>
+		mutate(group = "L")
+	fisheries_key <- fisheries_key |> left_join(ll_key, by = c("group", "processed_f"))
+} else message("Longline fisheries table not found, clusters not in the key: ", ll_table)
+
+file_key <- sprintf("%s/%s_fisheries_%sf_%s.csv", dest_folder_seapodym, sp, nb_f, seapodym_version)
+utils::write.csv(fisheries_key, file_key, row.names = FALSE, na = "")
+ktab(fisheries_key |> mutate(across(everything(), ~ replace_na(as.character(.x), ""))),
+	 caption = "Fisheries of the SEAPODYM files and their origin")
+```
+
 # LF data
 
 ```{r lf}
@@ -156,7 +182,7 @@ file_LF <- sprintf("%s/%s_LF_%sf_%s.txt", dest_folder_seapodym, sp, nb_f, seapod
 file_LF_regions <- sprintf("%s/%s_LF_regions_%sf_%s.txt", dest_folder_seapodym, sp, nb_f, seapodym_version)
 
 LF_all_gr <- bind_rows(LF_list) |>
-	left_join(corresp_fisheries, by = c("gear", "f")) |>
+	left_join(corresp_fisheries |> dplyr::select(gear, f, f2), by = c("gear", "f")) |>
 	filter(!is.na(f2), inYears(yr)) |>
 	mutate(f = f2) |>
 	dplyr::select(-f2, -gear) |>
@@ -230,6 +256,7 @@ Fisheries:              %s
 SEAPODYM files:
 Catch-effort data:      %s
 Length frequency data:  %s
+Origin of fisheries:    %s
 ",
 	species, seapodym_version, Sys.Date(), code_version[1], request_tag, save_folder,
 	paste(stock_domain$lat, collapse = " to "), paste(stock_domain$lon, collapse = " to "),
@@ -249,7 +276,7 @@ Length frequency data:  %s
 	hampel_adjusted_effort,
 	bin_len, min_len, max_len, lf_max_fish,
 	paste(fisheries, collapse = " "),
-	file_CE, file_LF),
+	file_CE, file_LF, file_key),
 	file = file_readme)
 cat(readLines(file_readme), sep = "\n")
 ```
