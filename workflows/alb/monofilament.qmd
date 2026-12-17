@@ -14,10 +14,6 @@ header-includes:
   - \usepackage{float}
 ---
 
-h <- readRDS("data-raw/processed/alb/LL_fisheries/mono_sp_hbf_latabs_pc4_k7/LL_EC_hampel_raidelta.RDS")
-h[h$adjusted_E > 1e5, c("f", "yr", "mm", "lat", "lon", "E", "C", "adjusted_E", "newvalue", "n_points")]
-sum(h$C > 0 & h$C < 1e-9)   # number of residues
-
 <!--
 Longline fisheries per monofilament period (pre, during, post). Replaces
 LL_fisheries.qmd: same inputs (outputs of longline.qmd), same output files, in
