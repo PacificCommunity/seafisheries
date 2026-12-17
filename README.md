@@ -71,8 +71,18 @@ not tracked by git.
    `config_alb.R` to that folder.
 2. **Process the longline data**: render `workflows/alb/longline.qmd`
    (cleaning, matching of length samples to catch-effort records).
-3. **Cluster the longline records** with `longlineTypology`, then copy its
-   `cluster_diagnostics.RDS` to the path set by `cluster_file` in the config.
+3. **Cluster the longline records** with
+   [longlineTypology](https://github.com/PacificCommunity/longlineTypology). The
+   folder `outdir` is the one of `cluster_file` in the config:
+
+   ```r
+   longlineTypology::runClustering(
+     "data-raw/processed/alb/LL_EC_LF_mm.RDS", "sp_hbf_latabs",
+     species = "alb", outdir = "data-raw/clusters/sp_hbf_latabs_pc4")
+   ```
+
+   Then choose the number of clusters (`k_opr` in the config) among those kept in
+   the result.
 4. **Define the longline fisheries**: render `workflows/alb/LL_fisheries.qmd`.
 5. **Process the other gears**: render `workflows/alb/other.qmd`.
 6. **Write the SEAPODYM files**: render `workflows/alb/format_seapodym.qmd`.
@@ -85,6 +95,10 @@ quarto render workflows/alb/format_seapodym.qmd
 ```
 
 Each workflow renders a PDF that reports how many records every step removed.
+
+`workflows/alb/monofilament.qmd` can replace step 4. It makes separate fisheries
+before, during and after the change to monofilament lines, with change years per
+flag. The steps are at the top of the file.
 
 The package functions can also be used alone, for example:
 
