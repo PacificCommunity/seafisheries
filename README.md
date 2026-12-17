@@ -100,6 +100,9 @@ Each workflow renders a PDF that reports how many records every step removed.
 before, during and after the change to monofilament lines, with change years per
 flag. The steps are at the top of the file.
 
+The yellowfin workflow, in `workflows/yft/` with `config_yft.R`, has the same
+steps, plus purse seine and pole-and-line. See its README.
+
 The package functions can also be used alone, for example:
 
 ```r

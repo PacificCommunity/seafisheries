@@ -1,0 +1,403 @@
+---
+title: "Yellowfin: purse seine"
+author: RF
+editor_options:
+  chunk_output_type: console
+format:
+  pdf:
+    toc: true
+    number-sections: true
+    colorlinks: true
+header-includes:
+  - \usepackage{booktabs}
+  - \usepackage{longtable}
+  - \usepackage{float}
+---
+
+```{r setup, echo = F, warning = F, message = F}
+knitr::opts_chunk$set(eval = T, echo = F, message = F, warning = F)
+library(seafisheries)
+library(dplyr)
+library(tidyr)
+library(lubridate)
+
+source(here::here("workflows", "config", "config_yft.R"))
+
+sp   <- tolower(species)
+sp_w <- paste0(sp, "_w")
+w_cols <- paste0(species_all, "_w")
+
+if (!dir.exists(sql_folder)) stop("SQL folder not found: ", sql_folder,
+								  ". Run workflows/sql_queries.R or check request_tag.")
+out_folder <- file.path(save_folder, "PS")
+dir.create(out_folder, recursive = TRUE, showWarnings = FALSE)
+
+loadRaw <- function(name) {
+	f <- file.path(sql_folder, paste0(name, ".RDS"))
+	if (!file.exists(f)) stop("Missing raw file: ", f)
+	readRDS(f)
+}
+saveIt <- function(obj, file, folder = out_folder) {
+	if (save_it) saveRDS(obj, file.path(folder, file))
+	invisible(obj)
+}
+source(here::here("workflows", "R", "diag_helpers.R"))
+
+# 1 deg Pacific sea cells, restricted to the stock domain (cell centre inside)
+inDomain <- function(lat, lon) lat > stock_domain$lat[1] & lat < stock_domain$lat[2] &
+	lon > stock_domain$lon[1] & lon < stock_domain$lon[2]
+pmask_lookup <- readRDS(system.file("extdata/masks/pmask_lookup.RDS", package = "seafisheries")) |>
+	dplyr::filter(inDomain(latCent, lonCent))
+```
+
+# Geo referenced catch effort data
+
+Raised catch and effort (`best.S_BEST_AGG`, query `EC_PS_rai`): flag x fleet x
+month x 1 deg cell x school association, catch in mt (no numbers), effort in days.
+
+```{r ec_load}
+EC_raw <- loadRaw("EC_PS_rai") |> rename_with(tolower)
+
+# the school association is unknown when the stratum has no catch row
+no_catch_row <- rowSums(EC_raw[, c(paste0(species_all, "_nrec"), "nosp_nrec")]) == 0
+EC_raw$schass_code[no_catch_row] <- NA
+diagAdd("tables", "effort_without_catch_rows", data.frame(
+	strata = sum(no_catch_row), effort_days = round(sum(EC_raw$days_sch[no_catch_row], na.rm = TRUE))))
+
+# catch in mt: a species not recorded -> 0
+for (s in species_all) {
+	w <- paste0(s, "_mt")
+	EC_raw[[w]][EC_raw[[paste0(s, "_nrec")]] == 0 | is.na(EC_raw[[w]])] <- 0
+}
+# one row per flag x fleet x month x cell x school association; effort NA only if
+# it is missing on every row
+EC_raw <- EC_raw |>
+	mutate(yr = as.integer(yy), mm = as.integer(mm), days_sch = as.numeric(days_sch)) |>
+	group_by(flag = flag_code, fleet = fleet_code, yr, mm, latitude = latd, longitude = lond,
+			 school = schass_code) |>
+	summarise(E = if (all(is.na(days_sch))) NA_real_ else sum(days_sch, na.rm = TRUE),
+			  across(all_of(paste0(species_all, "_mt")), ~ sum(as.numeric(.x)), .names = "{sub('_mt$', '_w', .col)}"),
+			  .groups = "drop") |>
+	mutate(ymd = make_date(yr, mm, 15)) |>
+	as.data.frame()
+EC_stage_raw <- EC_raw
+```
+
+## Data cleaning
+
+```{r ec_clean}
+res <- runStep(EC_raw, "PS_EC", "convert coordinates",
+			   function(d) convert_coordinates_df(d, report = TRUE))
+diagAdd("tables", "coords_PS_EC", res$summary)
+EC_raw <- res$data |>
+	mutate(latCent = latitude + 0.5, lonCent = longitude + 0.5)
+
+# missing effort counts as no effort: the record goes to fishery 9
+# instead of being removed
+diagAdd("tables", "effort_missing", data.frame(
+	records = sum(is.na(EC_raw$E)), catch = round(sum(EC_raw[[sp_w]][is.na(EC_raw$E)]), 1)))
+EC_raw$E[is.na(EC_raw$E)] <- 0
+
+EC_raw <- runStep(EC_raw, "PS_EC", "remove_invalid", remove_invalid,
+				  required_cols = c("ymd", "latitude", "longitude"))
+EC_raw <- runStep(EC_raw, "PS_EC", "treat_school", treat_school, school_col = "school")
+EC_raw <- runStep(EC_raw, "PS_EC", "remove_zero_fisheries", remove_zero_fisheries,
+				  catch_cols = w_cols, effort_col = "E")
+EC_raw <- runStep(EC_raw, "PS_EC", "Pacific mask, stock domain", apply_pacific_mask,
+				  lat_col = "latCent", lon_col = "lonCent", pmask_lookup = pmask_lookup)
+EC_list <- runStep(EC_raw, "PS_EC", "remove_dummy_fisheries", remove_dummy_fisheries,
+				   catch_cols = w_cols, effort_col = "E", return_dummy = TRUE)
+EC_clean <- EC_list$data
+saveIt(EC_clean, "PS_EC_clean.RDS")
+```
+
+```{r ec_diag}
+diagAdd("tables", "stage_PS_EC",
+		ecStageCompare(EC_stage_raw, EC_clean, catch_n_col = NULL, hbf_col = NULL, vessel_col = NULL,
+					   lat_col_raw = "latitude", lon_col_raw = "longitude",
+					   lat_col_proc = "latCent", lon_col_proc = "lonCent",
+					   w_unit_raw = "mt", w_unit_proc = "mt",
+					   effort_unit_raw = "days", effort_unit_proc = "days"))
+knitr::kable(.diag$tables$stage_PS_EC, caption = "Purse seine: input vs processed")
+showSteps("PS_EC")
+```
+
+# Fisheries
+
+```{r fisheries_def}
+fishery_table <- data.frame(
+	f = 1:9,
+	region = c("NW Pacific (from 20N, west of 150W)",
+			   "W/C tropical Pacific (24S-20N, 120E-150W)",
+			   "W/C tropical Pacific (24S-20N, 120E-150W)",
+			   "EPO (east of 150W)", "EPO (east of 150W)",
+			   "WCPO (west of 150W, without the NW Pacific)",
+			   "EPO (east of 150W)",
+			   "Whole domain without the NW Pacific",
+			   "Whole domain"),
+	school = c("all", "unassociated, baitfish (1-2)", "log, FAD (3-5)", "log, FAD (3-5)",
+			   "whale, dolphin in the EPO (6)", "whale (6)", "unassociated, baitfish (1-2)", "whale shark (7)",
+			   "unknown or other (-1, 0, 8), flags PH, ID, VN, no effort, or SW Pacific (south of 24S)"))
+knitr::kable(fishery_table, caption = "Purse seine fisheries")
+
+# fisheries 1 to 8, same definition for the catch and the lengths (fishery 9 is
+# taken out before). NA: no fishery.
+psFishery <- function(school, lat, lon) {
+	west <- lon < 210
+	tropics <- west & lon >= 120 & lat >= -24 & lat < 20
+	case_when(
+		west & lat >= 20            ~ 1,
+		tropics & school %in% 1:2   ~ 2,
+		tropics & school %in% 3:5   ~ 3,
+		!west & school %in% 3:5     ~ 4,
+		!west & school == 6         ~ 5,
+		west & school == 6          ~ 6,
+		!west & school %in% 1:2     ~ 7,
+		school == 7                 ~ 8)
+}
+mixed_flags <- c("PH", "ID", "VN")
+```
+
+```{r fisheries}
+EC_all <- bind_rows(
+	EC_clean |>
+		mutate(f = ifelse(flag %in% mixed_flags | school %in% c(0, 8, -1) | E == 0 |
+						  	(lonCent < 210 & latCent < -24), 9,
+						  psFishery(school, latCent, lonCent))),
+	# catch without effort
+	EC_list$dummy |> mutate(f = 9))
+
+# no fishery (west of 120E, south of 20N): to the dummy fishery at the formatting
+EC_unassigned <- EC_all |> filter(is.na(f))
+saveIt(EC_unassigned, "PS_EC_unassigned.RDS")
+diagAdd("tables", "ps_unassigned", data.frame(
+	records = nrow(EC_unassigned), catch = round(sum(EC_unassigned[[sp_w]]), 1)))
+knitr::kable(.diag$tables$ps_unassigned, caption = paste0("Records without a fishery, catch: ", species, " (mt)"))
+
+EC_f <- EC_all |>
+	filter(!is.na(f)) |>
+	group_by(f, yr, mm, lat = latCent, lon = lonCent) |>
+	summarise(E = sum(E), C = sum(.data[[sp_w]]), .groups = "drop") |>
+	mutate(dd = 15, gr = "S", res = 1, CPUE = ifelse(E > 0, C / E, 0)) |>
+	dplyr::select(f, yr, mm, dd, gr, lat, lon, res, E, C, CPUE)
+
+f_tab <- EC_f |>
+	group_by(f) |>
+	summarise(records = n(), effort_days = round(sum(E)), catch = round(sum(C), 1),
+			  years = paste(range(yr), collapse = "-"), .groups = "drop")
+names(f_tab)[4] <- paste(species, "catch (mt)")
+diagAdd("tables", "fisheries", as.data.frame(f_tab))
+knitr::kable(f_tab, caption = "Effort and catch per fishery")
+saveIt(EC_f, "PS_EC_f.RDS")
+```
+
+## Hampel filter
+
+```{r ec_hampel}
+hampelCE <- function(d) do.call(apply_hampel, c(list(df = d, type = "CE"), hampel_EC))
+EC_f_hampel <- runStep(EC_f, "hampel_PS_EC", "Hampel filter", hampelCE)
+saveIt(EC_f_hampel, "PS_EC_hampel.RDS")
+```
+
+# Geo referenced length frequency data
+
+SPC aggregated length frequencies (`LF_agg`), replaced by the IATTC data for the
+fisheries of the EPO (4, 5 and 7).
+
+```{r lf_load}
+LF_raw <- loadRaw("LF_agg") |>
+	runStep("PS_LF", paste0("SP_ID == ", species, ", GR == S"),
+			function(d) dplyr::filter(d, SP_ID == species, GR == "S")) |>
+	rename(id = STRAT_ID, yr = YR, qtr = QTR, mm = MON, gr = GR, flag = FLAG_ID,
+		   fleet = FLEET_ID, latitude = LAT_SHORT, longitude = LON_SHORT,
+		   len = LEN, count = FREQ, school_LF = SCHTYPE_ID) |>
+	mutate(len = as.numeric(len), count = as.numeric(count), LSTRAT = as.numeric(LSTRAT))
+
+astrat_lookup <- data.frame(
+	ASTRAT     = c("5",  "0", "F",  "T", "A", "1"),
+	lon_offset = c(2.5,  5,   5,    10,  5,   0.5),
+	lat_offset = c(2.5,  5,   2.5,  5,   2,   0.5)
+)
+```
+
+## Data cleaning
+
+```{r lf_clean}
+res <- runStep(LF_raw, "PS_LF", "convert coordinates",
+			   function(d) convert_coordinates_df(d, lat_col = "latitude", lon_col = "longitude", report = TRUE))
+diagAdd("tables", "coords_PS_LF", res$summary)
+LF_raw <- res$data
+if (ps_lf_wcpfc_only)
+	LF_raw <- runStep(LF_raw, "PS_LF", "WCPFC area",
+					  function(d) dplyr::filter(d, region_from_coords(latitude, longitude) %in% "WCPFC"))
+LF_raw <- LF_raw |>
+	runStep("PS_LF", "school letters to codes", convert_school_letters,
+			school_col = "school_LF", output_col = "school") |>
+	runStep("PS_LF", "treat_school", treat_school, school_col = "school")
+LF_raw <- runStep(LF_raw, "PS_LF", "length within lf_len_range",
+				  function(d) dplyr::filter(d, is.na(len) | (len >= lf_len_range[1] & len <= lf_len_range[2])))
+LF_clean <- runStep(LF_raw, "PS_LF", "process_lf_data", process_lf_data,
+	required_cols = c("latitude", "longitude", "len"),
+	mm_col = "mm", qtr_col = "qtr",
+	strat_col = "ASTRAT", valid_strat = astrat_lookup$ASTRAT, strat_lookup = astrat_lookup,
+	lon_col = "longitude", lat_col = "latitude",
+	lat_range = lat_range, lon_range = lon_range,
+	group_cols = c("yr", "qtr", "flag", "latCent", "lonCent", "ASTRAT", "school_LF", "LSTRAT"),
+	len_col = "len", freq_col = "count", min_bins = lf_min_bins)
+LF_uniform_bins <- bin_to_1cm(LF_clean)
+saveIt(LF_uniform_bins, "PS_LF_uniform.RDS")
+showSteps("PS_LF")
+```
+
+```{r lf_fisheries}
+# the limits apply to the SW corner of the boxes
+LF_spc <- LF_uniform_bins |>
+	left_join(astrat_lookup, by = "ASTRAT") |>
+	mutate(lon_from = lonCent - lon_offset, lon_to = lonCent + lon_offset,
+		   lat_from = latCent - lat_offset, lat_to = latCent + lat_offset) |>
+	mutate(f = ifelse(flag %in% mixed_flags |
+					  	(school %in% c(0, 8, -1) & !(lon_from < 210 & lat_from >= 20)) |
+					  	(lon_from < 210 & lat_from < -24), 9,
+					  psFishery(school, lat_from, lon_from))) |>
+	filter(!is.na(f), count > 0) |>
+	dplyr::select(yr, mm, f, len, count, qtr, lon_from, lon_to, lat_from, lat_to)
+```
+
+## IATTC data for the EPO
+
+Two files: raised length frequencies (1961-2011) and raw samples (from 2012),
+raised here with the SPC catch. The IATTC areas are not rectangular, as SEAPODYM
+needs: the fish of an area are split between its rectangular sub-areas in
+proportion to the catch of the fishery.
+
+```{r iattc_regions}
+for (f_in in c(iattc_regions, iattc_raised, iattc_lengths, iattc_wells))
+	if (!file.exists(f_in)) stop("IATTC file not found: ", f_in, " (paths in the config)")
+
+regions_IATTC <- read.csv(iattc_regions) |>
+	mutate(across(c(lon_from, lon_to), ~ 360 - .x)) |>
+	arrange(lon_from, lat_from)
+
+# sub-area of each catch cell: the first one that contains it
+EC_epo <- EC_f |>
+	filter(f %in% c(4, 5, 7)) |>
+	mutate(qtr = ceiling(mm / 3))
+cells <- EC_epo |> distinct(lat, lon) |> mutate(i = NA_integer_)
+for (r in rev(seq_len(nrow(regions_IATTC)))) {
+	inside <- cells$lat >= regions_IATTC$lat_from[r] & cells$lat < regions_IATTC$lat_to[r] &
+		cells$lon >= regions_IATTC$lon_from[r] & cells$lon < regions_IATTC$lon_to[r]
+	cells$i[inside] <- r
+}
+cells$reg <- regions_IATTC$reg[cells$i]; cells$subreg <- regions_IATTC$subreg[cells$i]
+
+# share of each sub-area in the catch of its area
+catch_subreg <- EC_epo |>
+	inner_join(cells |> filter(!is.na(i)) |> dplyr::select(-i), by = c("lat", "lon")) |>
+	group_by(f, yr, qtr, reg, subreg) |>
+	summarise(C = sum(C), .groups = "drop") |>
+	filter(C > 0) |>
+	group_by(f, yr, qtr, reg) |>
+	mutate(propC = C / sum(C)) |>
+	ungroup()
+catch_reg <- catch_subreg |>
+	group_by(f, yr, qtr, reg) |>
+	summarise(C = sum(C), .groups = "drop")
+```
+
+```{r iattc_lengths}
+# raised file. SizeBin is the upper limit of a 1 cm class whose midpoint is
+# SizeBin - 0.55, hence len = SizeBin - 1
+LF_IATTC_raised <- read.table(iattc_raised, header = TRUE, sep = ",") |>
+	filter(Species == species, Gear != 1) |>
+	mutate(f = case_when(Gear == 2 ~ 4, Gear == 3 ~ 7, Gear == 4 ~ 5),
+		   qtr = ceiling(Month / 3), len = SizeBin - 1) |>
+	group_by(f, yr = Year, qtr, reg = Area, len) |>
+	summarise(count = sum(NFish), .groups = "drop")
+
+# raw samples, from unsorted wells. Week is the date of a Monday: the middle of
+# the week gives the month
+samples <- read.table(iattc_wells, sep = ",", header = TRUE) |>
+	left_join(read.table(iattc_lengths, sep = ",", header = TRUE),
+			  by = c("TripID", "WellSampleNo", "SampleNo")) |>
+	mutate(date = as.Date(as.character(Week), format = "%Y%m%d") + 3,
+		   yr = year(date), qtr = quarter(date)) |>
+	filter(yr <= iattc_last_year, Sorted == "No", !is.na(LenMM)) |>
+	mutate(len = floor(LenMM / 10 + 0.5),
+		   f = case_when(SetType %in% c("DriftFad", "Log", "UnkLog") ~ 4,
+		   			  SetType == "UnAssoc" ~ 7,
+		   			  SetType == "Animal" ~ 5)) |>
+	group_by(f, yr, qtr, reg = SampleArea, len) |>
+	summarise(count = n(), .groups = "drop")
+
+# length (mm) to weight (kg), relationship used by the IATTC to raise its data
+weight_l <- function(length, a = 0.000000017661, b = 3.02) a * length^b
+
+LF_IATTC_raw <- samples |>
+	inner_join(catch_reg, by = c("f", "yr", "qtr", "reg")) |>
+	group_by(f, yr, qtr, reg) |>
+	mutate(count = count * C / sum(count * weight_l(10 * len) / 1000)) |>
+	ungroup() |>
+	dplyr::select(f, yr, qtr, reg, len, count)
+
+LF_IATTC <- bind_rows(LF_IATTC_raised, LF_IATTC_raw) |>
+	inner_join(catch_subreg |> dplyr::select(f, yr, qtr, reg, subreg, propC),
+			   by = c("f", "yr", "qtr", "reg"), relationship = "many-to-many") |>
+	mutate(count = count * propC, mm = (qtr - 1) * 3 + 2) |>
+	dplyr::select(-reg) |>
+	left_join(regions_IATTC |> dplyr::select(-reg), by = "subreg") |>
+	dplyr::select(yr, mm, f, len, count, qtr, lon_from, lon_to, lat_from, lat_to)
+saveIt(LF_IATTC, "PS_LF_IATTC.RDS")
+
+diagAdd("tables", "iattc_fish", data.frame(
+	source = c("raised file", "raw samples"),
+	fish_in = round(c(sum(LF_IATTC_raised$count), sum(samples$count))),
+	strata = c(nrow(distinct(LF_IATTC_raised, f, yr, qtr, reg)), nrow(distinct(samples, f, yr, qtr, reg))),
+	strata_with_catch = c(
+		nrow(semi_join(distinct(LF_IATTC_raised, f, yr, qtr, reg), catch_reg, by = c("f", "yr", "qtr", "reg"))),
+		nrow(semi_join(distinct(samples, f, yr, qtr, reg), catch_reg, by = c("f", "yr", "qtr", "reg"))))))
+knitr::kable(.diag$tables$iattc_fish, caption = "IATTC length data: strata (fishery x quarter x area) with catch of their fishery")
+```
+
+## Length frequencies per fishery
+
+```{r lf_combine}
+LF_f <- bind_rows(LF_spc |> filter(!f %in% c(4, 5, 7)), LF_IATTC) |>
+	mutate(len = pmin(pmax(len, min_len), max_len), row_id = row_number())
+```
+
+```{r lf_match}
+# keep the samples whose box holds catch of their fishery in the same year and quarter
+EC_pos <- EC_f |> filter(C > 0) |> mutate(qtr = ceiling(mm / 3))
+
+matched_ids <- LF_f |>
+	semi_join(EC_pos, by = join_by(f == f, qtr == qtr, yr == yr,
+								   lon_from <= lon, lon_to >= lon,
+								   lat_from <= lat, lat_to >= lat)) |>
+	pull(row_id)
+diagAdd("tables", "lf_matching", LF_f |>
+	mutate(matched = row_id %in% matched_ids) |>
+	group_by(f, matched) |>
+	summarise(fish = round(sum(count)), .groups = "drop") |> as.data.frame())
+knitr::kable(.diag$tables$lf_matching, caption = "Length samples with (matched) or without catch of their fishery in their box, year and quarter")
+
+LF_f <- LF_f |> filter(row_id %in% matched_ids) |> dplyr::select(-row_id)
+saveIt(LF_f, "PS_LF_f.RDS")
+```
+
+## Hampel filter
+
+```{r lf_hampel}
+hampelLF <- function(d) do.call(apply_hampel, c(list(df = d, type = "LF"), hampel_LF))
+LF_f_hampel <- if (nrow(LF_f)) runStep(LF_f, "hampel_PS_LF", "Hampel filter", hampelLF) else LF_f
+saveIt(LF_f_hampel, "PS_LF_hampel.RDS")
+
+knitr::kable(stepsTable()[grepl("^hampel", stepsTable()$dataset), ], row.names = FALSE, caption = "Hampel filter")
+
+diagnostics <- list(
+	species = species, request_tag = request_tag, rendered = Sys.time(),
+	steps = stepsTable(), messages = .diag$messages, warnings = .diag$warnings,
+	tables = .diag$tables)
+saveIt(diagnostics, "PS_processing_diagnostics.RDS")
+# PDF report, from the console:
+# processing_report(file.path(out_folder, "PS_processing_diagnostics.RDS"))
+```

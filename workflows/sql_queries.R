@@ -31,7 +31,7 @@ library(odbc)
 data_dir    <- "data-raw/sql"                  # gitignored (data-raw/*)
 request_tag <- format(Sys.Date(), "%Y-%m-%d")  # one folder per download campaign
 overwrite   <- FALSE                           # TRUE re-downloads existing files
-queries_to_run <- c("EC_LL_captain", "EC_LL_obs", "EC_LL_rai", "EC_OTH_rai", "LF_tufman", "LF_agg")
+queries_to_run <- c("EC_LL_captain", "EC_LL_obs", "EC_LL_rai", "EC_OTH_rai", "EC_PS_rai", "EC_PL_rai", "LF_tufman", "LF_agg")
 
 # Species pivoted into their own columns; every other code goes to "oth"
 species <- c("YFT", "SKJ", "BET", "ALB")
@@ -270,6 +270,60 @@ select
 from best.a_best_agg b
 	left join catch on b.a_best_id = catch.a_best_id
 where b.gear_code not in ('P', 'S', 'L')
+", piv$select, outer_catch_sql(piv)))
+
+# ---- EC purse seine, raised (best.S_BEST_AGG) ----------------------------------
+# One row per s_set_id (flag x fleet x month x 1 deg cell x school association).
+# Catch in mt only; effort in days (days_sch) and sets (sets_sch).
+
+piv <- pivot_species_sql("c.sp_code", NA, "c.sp_mt", "mt", species)
+run_query("EC_PS_rai", "OFP_DBS", "FISH_MASTER", key = "s_set_id", sql = sprintf("
+with catch as (
+	select
+		c.s_set_id,
+		%s
+	from best.s_best_agg_catch c
+	group by c.s_set_id
+)
+select
+	sch.s_set_id,
+	b.s_best_id,
+	b.yy,
+	b.mm,
+	b.flag_code,
+	b.fleet_code,
+	b.lat_short,
+	b.lon_short,
+	log.GetLatDFromLat(b.lat_short) as latd,
+	log.GetLonD360FromLon(b.lon_short) as lond,
+	sch.schass_code,
+	sch.days_sch,
+	sch.sets_sch,
+	%s
+from best.s_best_agg b
+	join best.s_best_agg_scheff sch on b.s_best_id = sch.s_best_id
+	left join catch on sch.s_set_id = catch.s_set_id
+", piv$select, outer_catch_sql(piv)))
+
+# ---- EC pole-and-line, raised (best.P_BEST_AGG) --------------------------------
+# One row per p_best_id (flag x month x 1 deg cell). Catch in mt only; effort in days.
+
+piv <- pivot_species_sql("c.sp_code", NA, "c.sp_mt", "mt", species)
+run_query("EC_PL_rai", "OFP_DBS", "FISH_MASTER", key = "p_best_id", sql = sprintf("
+with catch as (
+	select
+		c.p_best_id,
+		%s
+	from best.p_best_agg_catch c
+	group by c.p_best_id
+)
+select
+	b.*,
+	log.GetLatDFromLat(b.lat_short) as latd,
+	log.GetLonD360FromLon(b.lon_short) as lond,
+	%s
+from best.p_best_agg b
+	left join catch on b.p_best_id = catch.p_best_id
 ", piv$select, outer_catch_sql(piv)))
 
 # ---- LF operational (Tufman2): port sampling, LL observer, PS observer ----------

@@ -39,7 +39,13 @@ ds_labels <- c(captain = "Captain logbooks", observer = "Observer logbooks",
 			   hampel_LF_rai = "Hampel filter: aggregated lengths",
 			   OTH_EC = "Other gears: catch and effort", OTH_LF = "Other gears: length frequency",
 			   hampel_OTH_EC = "Hampel filter: other gears catch and effort",
-			   hampel_OTH_LF = "Hampel filter: other gears lengths")
+			   hampel_OTH_LF = "Hampel filter: other gears lengths",
+			   PS_EC = "Purse seine: catch and effort", PS_LF = "Purse seine: length frequency",
+			   hampel_PS_EC = "Hampel filter: purse seine catch and effort",
+			   hampel_PS_LF = "Hampel filter: purse seine lengths",
+			   PL_EC = "Pole-and-line: catch and effort", PL_LF = "Pole-and-line: length frequency",
+			   hampel_PL_EC = "Hampel filter: pole-and-line catch and effort",
+			   hampel_PL_LF = "Hampel filter: pole-and-line lengths")
 ds_label <- function(ds) ifelse(ds %in% names(ds_labels), ds_labels[ds], ds)
 # selection steps (other species, gears, data sources) are not data loss
 steps$selection <- grepl("sp_code|SP_ID|^gear in", steps$step)

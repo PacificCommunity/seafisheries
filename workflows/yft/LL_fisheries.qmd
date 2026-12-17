@@ -1,0 +1,761 @@
+---
+title: "Yellowfin longline: fisheries"
+author: RF
+editor_options:
+  chunk_output_type: console
+format:
+  pdf:
+    toc: true
+    number-sections: true
+    colorlinks: true
+header-includes:
+  - \usepackage{booktabs}
+  - \usepackage{longtable}
+  - \usepackage{float}
+---
+
+```{r setup, echo = F, warning = F, message = F}
+knitr::opts_chunk$set(eval = T, echo = F, message = F, warning = F)
+library(seafisheries)
+library(longlineTypology)
+library(dplyr)
+library(tidyr)
+library(lubridate)
+library(ggplot2)
+
+source(here::here("workflows", "config", "config_yft.R"))
+
+sp   <- tolower(species)
+sp_n <- paste0(sp, "_n")
+sp_w <- paste0(sp, "_w")
+
+# Inputs: outputs of longline.qmd
+inp <- function(file) {
+	f <- file.path(save_folder, file)
+	if (!file.exists(f)) stop("Missing input ", f, ": run longline.qmd first")
+	readRDS(f)
+}
+out_folder <- file.path(save_folder, "LL_fisheries", fisheries_tag)
+dir.create(out_folder, recursive = TRUE, showWarnings = FALSE)
+saveIt <- function(obj, file, folder = out_folder) {
+	if (save_it) saveRDS(obj, file.path(folder, file))
+	invisible(obj)
+}
+source(here::here("workflows", "R", "diag_helpers.R"))
+
+if (!file.exists(cluster_file)) stop("Cluster file not found: ", cluster_file)
+cluster_diag <- readRDS(cluster_file)
+scenario     <- cluster_diag$scenario
+clust_vars   <- cluster_diag$pca_select
+fit_years    <- if (is.null(assign_fit_years)) cluster_diag$fit_years else assign_fit_years
+miss_vars    <- intersect(clust_vars, assign_missing_vars)   # clustering variables that can be missing
+if (!length(miss_vars)) stop("None of assign_missing_vars (config) is a clustering variable of ", scenario)
+
+diagAdd("tables", "settings", data.frame(
+	setting = c("cluster file", "scenario", "variables", "K", "merged", "assignment",
+				"prior", "prior tiers", "reference years"),
+	value = c(sub(paste0("^", here::here(), "/"), "", cluster_file), scenario, paste(clust_vars, collapse = ", "), k_opr,
+			  if (is.null(merge_clusters)) "none" else
+			  	paste(names(merge_clusters), sapply(merge_clusters, paste, collapse = "+"), sep = " <- ", collapse = "; "),
+			  assign_method, assign_prior,
+			  paste(sapply(assign_prior_tiers, paste, collapse = " x "), collapse = " > "),
+			  paste(fit_years, collapse = "-"))))
+ktab(.diag$tables$settings, caption = "Settings")
+```
+
+# Fishery assignment
+
+The fisheries are the clusters of the clustering run (`cluster_file`), built on
+the variables `r paste(clust_vars, collapse = ", ")`. Each monthly operational
+record (vessel x month x 1 deg cell) and each raised record (flag x month x
+5 deg cell) gets a fishery:
+
+1. **Records with every clustering variable** get the fishery of the nearest
+   cluster centre, exactly as in the clustering.
+2. **Records with a variable missing** (`r paste(miss_vars, collapse = ", ")`)
+   get the most likely fishery given the variables they have and their flag
+   and year. Raised records never have these variables and are all assigned
+   this way.
+
+**Discriminant model.** Learnt on the complete records of the reference years
+(`r paste(fit_years, collapse = "-")`), whose fishery is known: the mean of
+each variable per fishery (the fishery centre) and the spread of the variables
+within the fisheries. A record is compared with each fishery centre on the
+variables it has, the distance accounting for that spread (a gap counts less
+along a variable that varies a lot within the fisheries).
+
+**Prior.** When the variables a record has cannot tell two fisheries apart,
+the prior decides: each fishery is weighted by its share of the complete
+records of the reference years with the same flag and year (number of
+records). If that flag and year has fewer than `r assign_prior_min_n` complete
+records (always the case outside the reference years), the share of the flag
+over the reference years is used, and otherwise the share over all flags.
+
+```{r opr_kmeans}
+opr <- inp("LL_EC_LF_mm.RDS") |>
+	assignment_vars(scenario, lat_col = "latitude")
+
+opr$cluster_km <- suppressWarnings(apply_clusters(opr, cluster_diag, k_opr, merge = merge_clusters))
+label_map <- attr(opr$cluster_km, "label_map")
+nb_f_opr  <- max(label_map$cluster)
+complete  <- !is.na(opr$cluster_km)
+diagAdd("tables", "label_map", label_map)
+diagAdd("tables", "input_check", attr(opr$cluster_km, "input_check"))
+if (!is.null(merge_clusters))
+	ktab(label_map, caption = "Cluster numbers: saved, after merging, fishery")
+
+yr  <- year(opr$ymd)
+ref <- complete & yr >= fit_years[1] & yr <= fit_years[2]
+fit <- fit_assignment(opr[ref, ], opr$cluster_km[ref], vars = clust_vars,
+					  prior = assign_prior, prior_tiers = assign_prior_tiers,
+					  prior_min_n = assign_prior_min_n, scenario = scenario)
+```
+
+```{r opr_assign}
+a_opr <- assign_records(fit, opr[!complete, ], method = assign_method, prior = assign_prior)
+opr$f <- opr$cluster_km
+opr$f[!complete] <- a_opr$cluster
+opr$f_source <- ifelse(complete, "kmeans", ifelse(is.na(opr$f), "none", "assigned"))
+opr$f_prob <- 1
+opr$f_prob[!complete] <- a_opr$prob
+if (any(is.na(opr$f)))
+	diagWarn("operational fisheries", sum(is.na(opr$f)), " monthly records without any assignment variable")
+
+f_summary <- opr |>
+	group_by(f, f_source) |>
+	summarise(records = n(), effort = sum(E), catch = sum(.data[[sp_w]], na.rm = TRUE),
+			  .groups = "drop") |>
+	mutate(effort_share = round(effort / sum(effort), 4))
+diagAdd("tables", "opr_fisheries", as.data.frame(f_summary))
+diagAdd("tables", "opr_prior_tiers", as.data.frame(table(prior_tier = a_opr$prior_tier, useNA = "ifany")))
+saveIt(opr |> dplyr::select(row_id, f, f_source, f_prob), "LL_opr_fisheries.RDS")
+
+# Which variables are missing, operational and raised records
+rai <- inp("LL_EC_rai.RDS") |>
+	assignment_vars(scenario, lat_col = "latCent")
+pct_missing <- function(d, v) if (!v %in% names(d)) 100 else
+	round(100 * sum(d$E[is.na(d[[v]])]) / sum(d$E), 1)
+missing_tab <- data.frame(
+	variable = miss_vars,
+	operational = sapply(miss_vars, pct_missing, d = opr),
+	raised = sapply(miss_vars, pct_missing, d = rai), row.names = NULL)
+names(missing_tab)[2:3] <- c("operational (% effort)", "raised (% effort)")
+diagAdd("tables", "assignment_missing", missing_tab)
+ktab(missing_tab, caption = "Clustering variables missing")
+```
+
+## Checks
+
+The complete records have a known fishery. They are assigned again with the
+model as if they lacked the variables that are missing elsewhere, and the
+result is compared with their known fishery. Two tests (all shares are shares
+of effort):
+
+* **Records**: each complete record with the missing variables hidden, as for
+  the operational records that lack them. One test per combination of missing
+  variables holding at least 1% of the effort of those records; the accuracy
+  is their mean weighted by that effort.
+* **Raised-like**: complete records summed per flag x month x 5 deg cell, as
+  in the raised data, and assigned with the variables the raised data have. A
+  cell is counted right when it gets the fishery with most effort in it.
+
+Both tests are run with three methods: the centroid distance without prior
+(the distance used in the original code, here on the clustering variables),
+the discriminant distance without prior, and the method used (discriminant
+distance with the flag and year prior). The other tables show the method used.
+
+```{r opr_checks}
+# combinations of missing variables among the records assigned by the model
+mp <- opr[!complete & !is.na(opr$f), c(miss_vars, "E"), drop = FALSE]
+mp$hide <- apply(is.na(mp[, miss_vars, drop = FALSE]), 1, function(z) paste(miss_vars[z], collapse = ", "))
+patterns <- mp |> filter(hide != "") |> group_by(hide) |>
+	summarise(share = sum(E), .groups = "drop") |>
+	mutate(share = share / sum(share)) |>
+	filter(share >= 0.01) |> arrange(desc(share))
+
+hides <- strsplit(patterns$hide, ", ")
+checkRec <- function(method, prior) lapply(hides, function(h)
+	check_assignment(fit, opr[ref, ], opr$cluster_km[ref], hide = h,
+					 weight_col = "E", method = method, prior = prior))
+checkStrata <- function(method, prior)
+	check_strata_assignment(fit, opr[ref, ], opr$cluster_km[ref], res = 5,
+							method = method, prior = prior)
+
+# configured method, used for the per fishery and confusion tables
+chk_rec    <- checkRec(assign_method, assign_prior)
+chk        <- chk_rec[[1]]   # main combination of missing variables
+chk_strata <- checkStrata(assign_method, assign_prior)
+
+# comparison: distance of the original code (centroid, no prior), discriminant
+# without prior, configured method
+variants <- data.frame(method = c("centroid", "lda", assign_method),
+					   prior = c("equal", "equal", assign_prior))
+variants <- variants[!duplicated(variants), ]
+recAcc <- function(r) sum(patterns$share * sapply(r, `[[`, "accuracy"))
+acc <- do.call(rbind, lapply(seq_len(nrow(variants)), function(i) {
+	m <- variants$method[i]; pr <- variants$prior[i]
+	used <- m == assign_method && pr == assign_prior
+	r  <- if (used) chk_rec else checkRec(m, pr)
+	st <- if (used) chk_strata else checkStrata(m, pr)
+	data.frame(distance = if (m == "lda") "discriminant" else "centroid",
+			   prior = if (pr == "equal") "none" else pr,
+			   used = if (used) "yes" else "",
+			   records = round(100 * recAcc(r), 1),
+			   raised_like = round(100 * st$accuracy, 1))
+}))
+names(acc)[4:5] <- c("records (%)", "raised-like (%)")
+diagAdd("tables", "assignment_accuracy", acc)
+ktab(acc, caption = "Share of effort assigned to the right fishery, by method", small = FALSE)
+if (nrow(patterns) > 1) {
+	pat_tab <- data.frame(hidden = patterns$hide, share = round(100 * patterns$share, 1))
+	names(pat_tab)[2] <- "% of the effort assigned by the model"
+	diagAdd("tables", "assignment_patterns", pat_tab)
+	ktab(pat_tab, caption = "Combinations of missing variables tested (records): weights of the records accuracy")
+}
+```
+
+**Per fishery.** Recall: share of a fishery's effort that the test gives back
+to it. A low recall matters most for the fisheries holding much of the
+`r species` catch or much assigned effort.
+
+```{r checks_fishery}
+fish_tab <- f_summary |>
+	group_by(f) |>
+	summarise(effort_pct = round(100 * sum(effort) / sum(f_summary$effort), 1),
+			  assigned_pct = round(100 * sum(effort[f_source == "assigned"]) / sum(effort), 1),
+			  catch = round(sum(catch)), .groups = "drop") |>
+	filter(!is.na(f)) |>
+	left_join(chk$by_cluster |> transmute(f = as.numeric(cluster), recall_records = round(100 * recall, 1)), by = "f") |>
+	left_join(chk_strata$by_cluster |> transmute(f = as.numeric(cluster), recall_raised = round(100 * recall, 1)), by = "f")
+names(fish_tab) <- c("fishery", "% of effort", "% assigned by model",
+					 paste(species, "catch (mt)"), "recall records (%)", "recall raised-like (%)")
+diagAdd("tables", "assignment_per_fishery", as.data.frame(fish_tab))
+ktab(fish_tab, caption = "Per fishery: effort, effort assigned by the model, catch and recall of the tests", small = FALSE)
+```
+
+**Confusion tables.** One row per known fishery, one column per fishery given
+by the test, in % of the row's effort: each row sums to 100. The diagonal is
+the recall. Off the diagonal, the cells show which fisheries are mistaken for
+each other: a large value in row 3, column 6 means that effort of fishery 3
+is often given to fishery 6.
+
+```{r checks_confusion}
+confTab <- function(conf) {
+	m <- unclass(as.matrix(conf))
+	m <- 100 * m / rowSums(m)
+	out <- data.frame(fishery = rownames(conf), round(m, 1), check.names = FALSE, row.names = NULL)
+	out
+}
+conf_rec <- confTab(chk$confusion)
+conf_str <- confTab(chk_strata$confusion)
+diagAdd("tables", "assignment_confusion", conf_rec)
+diagAdd("tables", "strata_confusion", conf_str)
+ktab(conf_rec, caption = paste0("Confusion, records (", patterns$hide[1], " hidden): known fishery in rows, given in columns, % of the row"), small = FALSE)
+ktab(conf_str, caption = "Confusion, raised-like: known fishery in rows, given in columns, % of the row", small = FALSE)
+```
+
+**Raised-like records by purity.** A raised record mixes the vessels of a flag
+in a 5 deg cell and month. Purity is the effort share of the main fishery of
+the cell. When several fisheries share a cell, one fishery cannot be right for
+all of it, so the accuracy drops with purity.
+
+```{r checks_purity}
+pur <- chk_strata$by_purity |>
+	filter(!is.na(effort_share)) |>
+	transmute(purity = gsub("^[[(]|[])]$", "", sub(",", " - ", purity)), `% of effort` = round(100 * effort_share, 1), `accuracy (%)` = round(100 * accuracy, 1))
+diagAdd("tables", "strata_by_purity", pur)
+ktab(pur, caption = "Raised-like records: accuracy by purity")
+```
+
+```{r opr_ec}
+EC_f_opr <- opr |>
+	filter(!is.na(f)) |>
+	mutate(yr = year(ymd), mm = month(ymd), dd = 1, gr = "L", res = 1) |>
+	rename(lon = longitude, lat = latitude) |>
+	dplyr::select(f, yr, mm, dd, gr, lat, lon, res, E, C = all_of(sp_w)) |>
+	mutate(CPUE = ifelse(E > 0, C / E, 0))
+
+saveIt(EC_f_opr, "LL_EC_opr_f.RDS")
+```
+
+# Length frequencies of the operational fisheries
+
+Each measured fish is routed to the monthly record(s) its sample was matched
+to in longline.qmd, with the matching weights, then to that record's fishery.
+
+```{r opr_lf}
+LF_dat          <- inp("LL_LF_opr.RDS")
+CE_dat_mean_len <- inp("CE_dat_mean_len.RDS")
+EC_LF_month     <- inp("LL_EC_LF_opr_mm.RDS")
+EC_dat_IDed     <- inp("EC_dat_IDed_subsetcols.RDS")
+
+# fishery, time and position of each monthly record
+EC_f_opr_key <- opr |>
+	mutate(yr = year(ymd), mm = month(ymd), qtr = quarter(ymd)) |>
+	rename(lon = longitude, lat = latitude) |>
+	dplyr::select(row_id, f, yr, mm, qtr, lat, lon, all_of(sp_n), flag)
+
+res_d <- 1
+
+# lengths capped to the global bounds, one count per sample id and length
+LF_count <- LF_dat |>
+	mutate(len = pmin(pmax(len, min_len), max_len)) |>
+	group_by(id, len) |>
+	summarise(count = n(), .groups = "drop")
+
+# observer match: weight_direct; next port sample of the trip: weight_portsampling
+id_row_weight <- CE_dat_mean_len |>
+	filter(match_type %in% c("flag-vesselname-date-observer",
+							 "same_continuous_trip-next_portsampling_measure"),
+		   !is.na(id)) |>
+	mutate(ymd_month = make_date(year(ymd), month(ymd), 15),
+		   weight = ifelse(match_type == "flag-vesselname-date-observer",
+		   				weight_direct, weight_portsampling)) |>
+	group_by(flag, vesselname, ymd_month, latCent, lonCent, id) |>
+	summarise(weight = sum(weight, na.rm = TRUE), .groups = "drop")
+
+row_id_to_id <- EC_LF_month |>
+	dplyr::select(row_id, flag, vesselname, ymd, latitude, longitude) |>
+	rename(ymd_month = ymd, latCent = latitude, lonCent = longitude) |>
+	inner_join(id_row_weight, by = c("flag", "vesselname", "ymd_month", "latCent", "lonCent"))
+
+LF_row_count <- row_id_to_id |>
+	left_join(LF_count, by = "id", relationship = "many-to-many") |>
+	filter(!is.na(len)) |>
+	mutate(count = count * weight) |>
+	group_by(row_id, len) |>
+	summarise(count = sum(count, na.rm = TRUE), .groups = "drop")
+
+LF_LLdet <- LF_row_count |>
+	left_join(EC_f_opr_key, by = "row_id") |>
+	filter(!is.na(f)) |>
+	group_by(yr, mm, qtr, f, lat, lon, len) |>
+	summarise(count = sum(count, na.rm = TRUE), .groups = "drop") |>
+	mutate(lon_from = lon - res_d / 2, lon_to = lon + res_d / 2,
+		   lat_from = lat - res_d / 2, lat_to = lat + res_d / 2) |>
+	dplyr::select(-lon, -lat) |>
+	arrange(yr, mm, f, lat_from, lon_from, len)
+
+saveIt(LF_LLdet, "LL_LF_opr_f.RDS")
+```
+
+```{r opr_lf_checks}
+# Structural checks: must be 0
+n_dupe_keys <- id_row_weight |> count(flag, vesselname, ymd_month, latCent, lonCent, id) |>
+	filter(n > 1) |> nrow()
+n_bad_weight_groups <- EC_dat_IDed |>
+	filter(match_type == "flag-vesselname-date-observer") |>
+	group_by(id_obs) |>
+	summarise(total_weight = sum(weight_direct, na.rm = TRUE), .groups = "drop") |>
+	filter(abs(total_weight - 1) > 1e-6) |> nrow()
+n_leaked <- sum(!is.na(EC_dat_IDed$weight_direct) &
+					EC_dat_IDed$match_type != "flag-vesselname-date-observer", na.rm = TRUE)
+weight_sanity <- id_row_weight |> group_by(id) |> summarise(total_weight = sum(weight), .groups = "drop")
+n_overweight <- sum(weight_sanity$total_weight > 1.1)
+n_lf_no_ec <- sum(!(unique(LF_row_count$row_id) %in% EC_f_opr_key$row_id))
+
+structural <- data.frame(
+	check = c("duplicated (record, sample) keys", "observer samples with weights not summing to 1",
+			  "observer weights outside observer matches", "samples counted more than once (weight > 1.1)",
+			  "matched records missing from the fishery table"),
+	n = c(n_dupe_keys, n_bad_weight_groups, n_leaked, n_overweight, n_lf_no_ec))
+for (i in which(structural$n > 0))
+	diagWarn("length routing", structural$check[i], ": ", structural$n[i])
+diagAdd("tables", "lf_routing_structural", structural)
+
+# Conservation: fish routed to a fishery vs fish measured, and why the others are not
+raw_total    <- sum(LF_count$count)
+routed_total <- sum(LF_row_count$count)
+unmatched_ids <- LF_count |> group_by(id) |> summarise(count = sum(count), .groups = "drop") |>
+	filter(!(id %in% id_row_weight$id))
+by_source <- LF_dat |> filter(id %in% unmatched_ids$id) |> distinct(id, data_source) |>
+	left_join(unmatched_ids, by = "id") |> group_by(data_source) |>
+	summarise(samples = n(), fish = sum(count), .groups = "drop")
+diagAdd("tables", "lf_routing_conservation", data.frame(
+	fish_measured = raw_total, fish_routed = round(routed_total),
+	pct_routed = round(100 * routed_total / raw_total, 1),
+	samples_partial = sum(weight_sanity$total_weight > 0 & weight_sanity$total_weight < 0.99)))
+diagAdd("tables", "lf_routing_unmatched", as.data.frame(by_source))
+
+ktab(structural, caption = "Length routing: structural checks (must be 0)")
+ktab(.diag$tables$lf_routing_conservation, caption = "Length routing: fish measured vs routed to a fishery")
+ktab(by_source, caption = "Samples never matched to an operational record, by source")
+```
+
+# Raised fisheries
+
+Raised records (flag x month x 5 deg cell) are assigned with the model of
+the fishery assignment section, on the variables they have and the cell centre
+latitude (see the raised-like test in the checks).
+
+```{r rai_assign}
+a_rai <- assign_records(fit, rai, method = assign_method, prior = assign_prior)
+rai$cluster <- a_rai$cluster
+rai$f_prob  <- a_rai$prob
+
+rai_summary <- rai |>
+	group_by(cluster) |>
+	summarise(records = n(), effort = sum(E), catch = sum(.data[[sp_w]], na.rm = TRUE),
+			  low_prob = sum(f_prob < 0.8, na.rm = TRUE), .groups = "drop") |>
+	mutate(effort_share = round(effort / sum(effort), 4))
+diagAdd("tables", "rai_fisheries", as.data.frame(rai_summary))
+diagAdd("tables", "rai_prior_tiers", as.data.frame(table(prior_tier = a_rai$prior_tier, useNA = "ifany")))
+```
+
+## Delta: raised minus operational
+
+The delta is the raised catch and effort missing from the operational
+records, per flag x month x 5 deg cell. The operational side is exactly the
+operational fishery records above, so that the outputs add up.
+
+1. Reconciliation, per flag x year and per variable (effort, each catch
+   column): cells where the logbooks exceed the raised data reduce the delta
+   of the other cells of the flag-year, so that operational + delta = raised.
+   Flag-years where the logbooks exceed the raised total get no delta; the
+   logbooks are kept and the excess is reported.
+2. Cells with a delta but delta effort <= `thr_E` are set aside as dummy
+   (no effort to attach a catch rate to); they count in the totals.
+3. Fishery: where the logbooks cover at least `assign_delta_coverage` of the
+   cell's raised effort, the delta is split like the logbook fisheries of the
+   cell (effort shares for effort, catch shares for catch). Elsewhere it
+   takes the fishery with the most assigned raised effort in the cell.
+   Delta fisheries are numbered after the operational ones (`nb_f_opr` + fishery).
+
+```{r delta}
+catch_cols <- as.vector(outer(species_all, c("_n", "_w"), paste0))
+vars_d <- c("E", catch_cols)
+key <- c("flag", "latCent", "lonCent", "ymd")
+
+# operational fishery records at the raised resolution
+opr_f5 <- opr |>
+	filter(!is.na(f)) |>
+	mutate(latCent = roundTo2.5(latitude), lonCent = roundTo2.5(longitude),
+		   ymd = make_date(year(ymd), month(ymd), 15)) |>
+	group_by(across(all_of(c(key, "f")))) |>
+	summarise(across(all_of(vars_d), ~ sum(.x, na.rm = TRUE)), .groups = "drop")
+
+# fishery of each raised cell: the one with the most assigned raised effort
+maj <- rai |>
+	filter(!is.na(cluster)) |>
+	group_by(across(all_of(key)), cluster) |>
+	summarise(E_f = sum(E), .groups = "drop_last") |>
+	mutate(purity = E_f / sum(E_f)) |>
+	slice_max(E_f, n = 1, with_ties = FALSE) |>
+	ungroup() |>
+	dplyr::select(-E_f)
+
+rec <- reconcile_delta(raised = rai, operational = opr_f5, key = key, vars = vars_d,
+					   group = assign_delta_group, effort_col = "E", thr_E = thr_E)
+
+EC_delta_dummy <- rec$cells |> filter(type == "dummy")
+delta_split <- split_delta(rec$cells |> filter(type == "delta"),
+						   operational = opr_f5 |> rename(cluster = f),
+						   raised_fishery = maj, key = key, vars = vars_d,
+						   coverage_threshold = assign_delta_coverage)
+
+# no fishery: no logbook mix and no assigned raised record in the cell
+EC_delta_unassigned <- delta_split |> filter(is.na(cluster))
+
+EC_f_raidelta <- delta_split |>
+	filter(!is.na(cluster)) |>
+	mutate(qtr = quarter(ymd), latitude = latCent, longitude = lonCent,
+		   f = nb_f_opr + as.numeric(cluster),
+		   row_id = row_number())
+EC_f_raidelta$total_n <- rowSums(EC_f_raidelta[, paste0(species_all, "_n")])
+EC_f_raidelta$total_w <- rowSums(EC_f_raidelta[, paste0(species_all, "_w")])
+for (s in species_all)
+	EC_f_raidelta[[paste0(s, "_fraction")]] <- ifelse(EC_f_raidelta$total_w > 0,
+		EC_f_raidelta[[paste0(s, "_w")]] / EC_f_raidelta$total_w,
+		ifelse(EC_f_raidelta$total_n > 0, EC_f_raidelta[[paste0(s, "_n")]] / EC_f_raidelta$total_n, NA_real_))
+
+saveIt(EC_f_raidelta, "LL_EC_f_raidelta.RDS")
+saveIt(EC_delta_dummy, "LL_EC_raidelta_dummy.RDS")
+saveIt(EC_delta_unassigned, "LL_EC_raidelta_unassigned.RDS")
+saveIt(rec$groups, "LL_delta_groups.RDS")
+```
+
+```{r delta_diag}
+# Totals: raised vs operational + delta + dummy (+ unassigned), for effort and
+# the species catch
+tot <- function(d, v) sum(d[[v]], na.rm = TRUE)
+check_tot <- do.call(rbind, lapply(c("E", sp_n, sp_w), function(v) {
+	g <- rec$groups[rec$groups$variable == v, ]
+	data.frame(variable = v, raised = tot(rai, v), operational = tot(opr_f5, v),
+			   delta = tot(EC_f_raidelta, v), unassigned = tot(EC_delta_unassigned, v),
+			   dummy = tot(EC_delta_dummy, v), overshoot = sum(g$overshoot))
+})) |>
+	mutate(outputs = operational + delta + unassigned + dummy,
+		   difference = outputs - raised,
+		   difference_minus_overshoot = round(difference - overshoot, 3))
+if (any(abs(check_tot$difference_minus_overshoot) > 1e-6 * pmax(1, check_tot$raised)))
+	diagWarn("delta", "operational + delta + dummy differs from raised beyond the reported overshoot")
+diagAdd("tables", "delta_totals", check_tot)
+tot_t <- data.frame(component = names(check_tot)[-1],
+					t(round(as.matrix(check_tot[, -1]), 1)), check.names = FALSE, row.names = NULL)
+names(tot_t)[-1] <- c("effort (100 hooks)", paste(species, "catch (n)"), paste(species, "catch (mt)"))
+ktab(tot_t, caption = "Totals: outputs - raised = overshoot (flag-years where the logbooks exceed the raised data)")
+
+# Overshoot: flag-years where the logbooks exceed the raised data
+os <- rec$groups |> filter(variable == sp_w, overshoot > 0) |>
+	arrange(desc(overshoot)) |>
+	dplyr::select(flag, year, raised, operational, overshoot)
+diagAdd("tables", "delta_overshoot", as.data.frame(os))
+if (nrow(os))
+	diagWarn("delta", nrow(os), " flag-years where the logbooks exceed the raised ", species, " catch (",
+			 round(sum(os$overshoot), 1), " mt in total): logbooks kept, no delta")
+ktab(head(os, 30), digits = 1, caption = paste0(
+	"Flag-years where the logbook ", species, " catch exceeds the raised catch (30 largest)"))
+
+# How the delta got its fishery
+src <- delta_split |>
+	mutate(delta_source = ifelse(is.na(delta_source), "unassigned", delta_source)) |>
+	group_by(delta_source) |>
+	summarise(cells = n_distinct(paste(flag, latCent, lonCent, ymd)), effort = sum(E),
+			  catch = sum(.data[[sp_w]]), .groups = "drop") |>
+	mutate(catch_share = round(catch / sum(catch), 4))
+diagAdd("tables", "delta_sources", as.data.frame(src))
+ktab(src, digits = 1, caption = paste0(
+	"Delta by origin of its fishery (catch: ", species, ", mt); logbook mix from coverage >= ",
+	assign_delta_coverage))
+
+# Per flag and per year
+by_g <- function(cols) {
+	r <- rai |> mutate(year = year(ymd)) |> group_by(across(all_of(cols))) |>
+		summarise(raised = sum(.data[[sp_w]], na.rm = TRUE), .groups = "drop")
+	o <- opr_f5 |> mutate(year = year(ymd)) |> group_by(across(all_of(cols))) |>
+		summarise(operational = sum(.data[[sp_w]]), .groups = "drop")
+	d <- EC_f_raidelta |> mutate(year = year(ymd)) |> group_by(across(all_of(cols))) |>
+		summarise(delta = sum(.data[[sp_w]]), .groups = "drop")
+	u <- bind_rows(EC_delta_dummy, EC_delta_unassigned) |> mutate(year = year(ymd)) |>
+		group_by(across(all_of(cols))) |>
+		summarise(dummy_unassigned = sum(.data[[sp_w]]), .groups = "drop")
+	full_join(r, o, by = cols) |> full_join(d, by = cols) |> full_join(u, by = cols) |>
+		mutate(across(c(raised, operational, delta, dummy_unassigned), ~ replace(.x, is.na(.x), 0)),
+			   overshoot = operational + delta + dummy_unassigned - raised)
+}
+flag_summary <- by_g("flag") |> arrange(desc(raised))
+year_summary <- by_g("year")
+diagAdd("tables", "delta_by_flag", as.data.frame(flag_summary))
+diagAdd("tables", "delta_by_year", as.data.frame(year_summary))
+ktab(flag_summary, digits = 1, caption = paste0(species, " catch (mt) per flag"))
+
+bind_rows(
+	year_summary |> transmute(year, C = raised, source = "Raised"),
+	year_summary |> transmute(year, C = operational + delta + dummy_unassigned, source = "Operational + delta")) |>
+	ggplot(aes(x = year, y = C, colour = source)) +
+	geom_line() +
+	labs(x = "Year", y = paste(species, "catch (mt)"), colour = NULL) +
+	theme_minimal()
+```
+
+## Length frequencies of the raised fisheries
+
+Aggregated length samples are split between the operational and delta
+fisheries present in their region (flag x quarter), in proportion to their
+catch in numbers.
+
+```{r rai_lf}
+LF_uniform_bins <- inp("LL_LF_uniform.RDS")
+LFr_regions     <- inp("LFr_regions.RDS")
+
+EC_f_raidelta_key <- EC_f_raidelta |>
+	mutate(yr = year(ymd), qtr = quarter(ymd)) |>
+	rename(lon = longitude, lat = latitude) |>
+	dplyr::select(f, yr, qtr, lat, lon, all_of(sp_n), flag)
+
+LFr_binned <- LF_uniform_bins |>
+	mutate(len = pmin(pmax(len, min_len), max_len)) |>
+	inner_join(LFr_regions |>
+			   	dplyr::select(ASTRAT, lat_region, lon_region, lat_from, lat_to, lon_from, lon_to, id_region),
+			   by = c("ASTRAT", "latCent" = "lat_region", "lonCent" = "lon_region")) |>
+	group_by(id_region, flag, yr, qtr, lat_from, lat_to, lon_from, lon_to, len) |>
+	summarise(count = sum(count, na.rm = TRUE), .groups = "drop")
+
+box_keys <- LFr_binned |> distinct(id_region, flag, yr, qtr, lat_from, lat_to, lon_from, lon_to)
+
+# operational records inside each box (<=), delta records inside (strict <, 5 deg centres)
+det_n <- box_keys |>
+	left_join(EC_f_opr_key, by = c("flag", "yr", "qtr"), relationship = "many-to-many") |>
+	filter(lon_from <= lon, lon_to >= lon, lat_from <= lat, lat_to >= lat) |>
+	group_by(id_region, flag, yr, qtr, f) |>
+	summarise(n = sum(.data[[sp_n]], na.rm = TRUE), .groups = "drop")
+rai_n <- box_keys |>
+	left_join(EC_f_raidelta_key, by = c("flag", "yr", "qtr"), relationship = "many-to-many") |>
+	filter(lon_from < lon, lon_to > lon, lat_from < lat, lat_to > lat) |>
+	group_by(id_region, flag, yr, qtr, f) |>
+	summarise(n = sum(.data[[sp_n]], na.rm = TRUE), .groups = "drop")
+
+wf <- bind_rows(det_n, rai_n) |>
+	group_by(id_region, flag, yr, qtr, f) |>
+	summarise(n = sum(n, na.rm = TRUE), .groups = "drop") |>
+	filter(n > 0) |>
+	group_by(id_region, flag, yr, qtr) |>
+	mutate(w = n / sum(n)) |>
+	ungroup() |>
+	dplyr::select(-n)
+
+LF_LLrai <- LFr_binned |>
+	left_join(wf, by = c("id_region", "flag", "yr", "qtr"), relationship = "many-to-many") |>
+	filter(!is.na(f)) |>
+	mutate(count = count * w) |>
+	group_by(yr, qtr, f, lon_from, lon_to, lat_from, lat_to, len) |>
+	summarise(count = sum(count, na.rm = TRUE), .groups = "drop") |>
+	mutate(mm = qtr * 3 - 1) |>
+	arrange(yr, qtr, f, lon_from, lat_from, len)
+
+diagAdd("tables", "lf_raised_routing", data.frame(
+	fish_measured = round(sum(LFr_binned$count)), fish_routed = round(sum(LF_LLrai$count))) |>
+	mutate(pct_routed = round(100 * fish_routed / fish_measured, 1)))
+ktab(.diag$tables$lf_raised_routing,
+			 caption = "Aggregated lengths routed to a fishery (the others: no catch of the species in their region)")
+
+saveIt(LF_LLrai, "LL_LF_rai_f.RDS")
+```
+
+# Hampel filter
+
+```{r hampel}
+# apply_hampel() prints a summary per fishery: captured in the diagnostics
+hampelCE <- function(d) do.call(apply_hampel, c(list(df = d, type = "CE"), hampel_EC))
+hampelLF <- function(d) do.call(apply_hampel, c(list(df = d, type = "LF"), hampel_LF))
+
+if (rerun_hampel_opr) {
+	EC_f_hampel_opr <- runStep(EC_f_opr, "hampel_EC_opr", "Hampel filter", hampelCE)
+	saveIt(EC_f_hampel_opr, "LL_EC_hampel_opr.RDS")
+} else {
+	EC_f_hampel_opr <- readRDS(file.path(out_folder, "LL_EC_hampel_opr.RDS"))
+	diagWarn("hampel", "operational Hampel filter not rerun (rerun_hampel_opr = FALSE): ",
+			 "LL_EC_hampel_opr.RDS of a previous run")
+}
+
+EC_f_raidelta_fmt <- EC_f_raidelta |>
+	mutate(yr = year(ymd), mm = month(ymd), dd = 1, gr = "L", res = 5) |>
+	rename(lon = longitude, lat = latitude) |>
+	dplyr::select(f, yr, mm, dd, gr, lat, lon, res, E, C = all_of(sp_w)) |>
+	mutate(CPUE = ifelse(E > 0, C / E, 0))
+EC_f_hampel_raidelta <- runStep(EC_f_raidelta_fmt, "hampel_EC_delta", "Hampel filter", hampelCE)
+saveIt(EC_f_hampel_raidelta, "LL_EC_hampel_raidelta.RDS")
+
+LF_f_hampel_opr <- runStep(LF_LLdet, "hampel_LF_opr", "Hampel filter", hampelLF)
+saveIt(LF_f_hampel_opr, "LL_LF_hampel_opr.RDS")
+LF_f_hampel_rai <- runStep(LF_LLrai, "hampel_LF_rai", "Hampel filter", hampelLF)
+saveIt(LF_f_hampel_rai, "LL_LF_hampel_rai.RDS")
+
+ktab(stepsTable()[grepl("^hampel", stepsTable()$dataset), ], caption = "Hampel filter")
+```
+
+# CPUE maps
+
+CPUE per cell and fishery over `plot_years` (config), after the Hampel filter
+(adjusted effort): total catch / total effort of the cell, i.e. the mean of
+the monthly CPUE weighted by effort. An unweighted mean of monthly CPUE gives
+months with little effort (and extreme CPUE) as much weight as the others; a
+sum of CPUE grows with the number of months fished. CPUE in mt per 100 hooks,
+as in the outputs. Same linear colour scale on every map, capped to the
+5th-95th percentiles of positive CPUE (cells beyond take the end colours);
+grey: effort without catch of the species.
+
+```{r cpue_maps_data}
+cpue_cells <- function(d, res) {
+	d$E_used <- if ("adjusted_E" %in% names(d)) d$adjusted_E else d$E
+	d |>
+		filter(yr >= plot_years[1], yr <= plot_years[2]) |>
+		group_by(f, lat, lon) |>
+		summarise(C = sum(C, na.rm = TRUE), E = sum(E_used, na.rm = TRUE), .groups = "drop") |>
+		filter(E > 0) |>
+		mutate(CPUE = C / E, res = res,                  # mt per 100 hooks
+			   fishery = factor(paste("Fishery", f), levels = paste("Fishery", sort(unique(f)))))
+}
+cpue_map <- bind_rows(cpue_cells(EC_f_hampel_opr, 1), cpue_cells(EC_f_hampel_raidelta, 5))
+cpue_lims <- quantile(cpue_map$CPUE[cpue_map$CPUE > 0], c(0.05, 0.95), names = FALSE)
+cpue_map$CPUE_plot <- ifelse(cpue_map$CPUE > 0, pmin(pmax(cpue_map$CPUE, cpue_lims[1]), cpue_lims[2]), NA)
+map_xlim <- range(cpue_map$lon) + c(-3, 3)
+map_ylim <- range(cpue_map$lat) + c(-3, 3)
+
+plot_cpue <- function(d, title) {
+	ggplot(d) +
+		geom_tile(aes(x = lon, y = lat, fill = CPUE_plot), width = d$res[1], height = d$res[1]) +
+		map_bg() +
+		scale_fill_viridis_c(name = paste(species, "CPUE (mt / 100 hooks)"),
+							 limits = cpue_lims, na.value = "grey75") +
+		facet_wrap(~ fishery, ncol = 3) +
+		coord_labels() +
+		coord_fixed(xlim = map_xlim, ylim = map_ylim) +
+		labs(title = title) +
+		customTheme(8)
+}
+```
+
+```{r cpue_maps_opr, fig.width = 7.5, fig.height = 8}
+plot_cpue(cpue_map |> filter(f <= nb_f_opr),
+		  paste0("Operational fisheries (1 deg), ", plot_years[1], "-", plot_years[2]))
+```
+
+```{r cpue_maps_delta, fig.width = 7.5, fig.height = 8}
+plot_cpue(cpue_map |> filter(f > nb_f_opr),
+		  paste0("Delta fisheries (5 deg), ", plot_years[1], "-", plot_years[2]))
+```
+
+## CPUE time series
+
+Annual CPUE per fishery over `plot_years` (config), after the Hampel filter: total catch / total
+(adjusted) effort of the fishery that year, in mt per 100 hooks. Y axis free
+per fishery.
+
+```{r cpue_ts}
+# adjusted effort where the Hampel filter produced it, else the effort
+# (each output on its own: bind_rows() would give NA adjusted_E to an output
+# without the column)
+with_E_used <- function(d) {
+	d$E_used <- if ("adjusted_E" %in% names(d)) dplyr::coalesce(d$adjusted_E, d$E) else d$E
+	d
+}
+cpue_year <- bind_rows(with_E_used(EC_f_hampel_opr), with_E_used(EC_f_hampel_raidelta)) |>
+	filter(yr >= plot_years[1], yr <= plot_years[2]) |>
+	group_by(f, yr) |>
+	summarise(C = sum(C, na.rm = TRUE), E = sum(E_used, na.rm = TRUE), .groups = "drop") |>
+	filter(E > 0) |>
+	mutate(CPUE = C / E,
+		   fishery = factor(paste("Fishery", f), levels = paste("Fishery", sort(unique(f)))))
+
+plot_cpue_ts <- function(d, title) {
+	if (nrow(d) == 0) return(invisible(NULL))
+	ggplot(d, aes(x = yr, y = CPUE)) +
+		geom_line() +
+		geom_point(size = 0.6) +
+		facet_wrap(~ fishery, ncol = 3, scales = "free_y") +
+		labs(x = "Year", y = paste(species, "CPUE (mt / 100 hooks)"), title = title) +
+		theme_bw(base_size = 8) +
+		theme(strip.background = element_blank())
+}
+```
+
+```{r cpue_ts_opr, fig.width = 7.5, fig.height = 6}
+plot_cpue_ts(cpue_year |> filter(f <= nb_f_opr), "Operational fisheries")
+```
+
+```{r cpue_ts_delta, fig.width = 7.5, fig.height = 6}
+plot_cpue_ts(cpue_year |> filter(f > nb_f_opr), "Delta fisheries")
+```
+
+# Fisheries
+
+```{r fisheries_table}
+fisheries <- bind_rows(
+	data.frame(f = sort(unique(EC_f_opr$f)), type = "operational") |> mutate(cluster = f),
+	data.frame(f = sort(unique(EC_f_raidelta$f)), type = "delta") |> mutate(cluster = f - nb_f_opr)) |>
+	left_join(bind_rows(EC_f_hampel_opr, EC_f_hampel_raidelta) |> group_by(f) |>
+			  	summarise(records = n(), effort = sum(E), catch = sum(C, na.rm = TRUE), .groups = "drop"),
+			  by = "f")
+diagAdd("tables", "fisheries", fisheries)
+ktab(fisheries, digits = 1, caption = paste0("Fisheries after the Hampel filter; catch: ", species, " (mt)"))
+saveIt(fisheries, "LL_fisheries_table.RDS")
+
+diagnostics <- list(
+	species = species, request_tag = request_tag, rendered = Sys.time(),
+	steps = stepsTable(), messages = .diag$messages, warnings = .diag$warnings,
+	tables = .diag$tables)
+saveIt(diagnostics, "LL_fisheries_diagnostics.RDS")
+# PDF report, from the console:
+# processing_report(file.path(out_folder, "LL_fisheries_diagnostics.RDS"))
+```
