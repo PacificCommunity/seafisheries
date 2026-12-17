@@ -46,6 +46,17 @@
 #'   raised effort) and `groups` (one row per group and variable: raised,
 #'   operational, net_missing, delta, dummy, overshoot).
 #'
+#' @examples
+#' raised <- data.frame(flag = "JP", latCent = c(-12.5, -17.5), lonCent = 172.5,
+#'   ymd = as.Date("2001-01-15"), E = c(100, 100), alb_w = c(10, 10))
+#' operational <- data.frame(flag = "JP", latCent = c(-12.5, -12.5), lonCent = 172.5,
+#'   ymd = as.Date("2001-01-15"), E = c(30, 10), alb_w = c(1, 4),
+#'   cluster = c(1, 2))
+#'
+#' res <- reconcile_delta(raised, operational, vars = c("E", "alb_w"))
+#' res$cells
+#' res$groups
+#'
 #' @family delta
 #' @export
 reconcile_delta <- function(raised, operational, key = c("flag", "latCent", "lonCent", "ymd"),
@@ -128,6 +139,18 @@ reconcile_delta <- function(raised, operational, key = c("flag", "latCent", "lon
 #'   raised records of the cell have no fishery either), `coverage`, and the
 #'   extra columns of `raised_fishery` for raised-assignment rows. Sums of
 #'   `vars` per cell equal `delta`.
+#'
+#' @examples
+#' raised <- data.frame(flag = "JP", latCent = c(-12.5, -17.5), lonCent = 172.5,
+#'   ymd = as.Date("2001-01-15"), E = c(100, 100), alb_w = c(10, 10))
+#' operational <- data.frame(flag = "JP", latCent = c(-12.5, -12.5), lonCent = 172.5,
+#'   ymd = as.Date("2001-01-15"), E = c(30, 10), alb_w = c(1, 4),
+#'   cluster = c(1, 2))
+#'
+#' delta <- reconcile_delta(raised, operational, vars = c("E", "alb_w"))$cells
+#' # fishery assigned to the raised records, used where there are no logbooks
+#' raised_fishery <- cbind(raised[, c("flag", "latCent", "lonCent", "ymd")], cluster = 3)
+#' split_delta(delta, operational, raised_fishery, vars = c("E", "alb_w"))
 #'
 #' @family delta
 #' @export

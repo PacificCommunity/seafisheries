@@ -51,4 +51,9 @@ goal is to find a genuine gap in the distribution between plausible
 fleet-level HBF values and implausible ones, rather than picking a
 ceiling first and checking it afterwards.
 }
+\examples{
+df <- data.frame(hbf = c(rpois(500, 12), rpois(500, 27), 120, 150))
+plot_hbf_histogram(df, candidate_ceilings = 50)
+
+}
 \concept{plotting utilities}

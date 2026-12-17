@@ -64,6 +64,23 @@ downstream step, not a cleaning step, call it separately on the result.
 No gear branching, unlike \code{process_catch_data()} -- gear isn't relevant
 to this cleaning pipeline.
 }
+\examples{
+mock <- mock_fisheries_data(years = 2005)
+lf <- subset(mock$LF_agg, SP_ID == "ALB" & GR == "L",
+  c(YR, QTR, MON, FLAG_ID, ASTRAT, LAT_SHORT, LON_SHORT, LEN, FREQ))
+names(lf) <- c("yr", "qtr", "mm", "flag", "ASTRAT", "latitude", "longitude", "len", "count")
+lf <- convert_coordinates_df(lf)
+
+# offset from the corner to the centre of the cell
+strata <- data.frame(ASTRAT = "5", lon_offset = 2.5, lat_offset = 2.5)
+clean <- process_lf_data(lf, required_cols = c("latitude", "longitude", "len"),
+  strat_col = "ASTRAT", valid_strat = "5", strat_lookup = strata,
+  lon_col = "longitude", lat_col = "latitude",
+  lat_range = lat_range, lon_range = lon_range,
+  group_cols = c("yr", "qtr", "flag", "latCent", "lonCent"))
+head(clean, 3)
+
+}
 \seealso{
 Other cleaning steps:
 \code{\link[=apply_pacific_mask]{apply_pacific_mask()}},

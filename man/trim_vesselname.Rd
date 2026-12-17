@@ -18,6 +18,11 @@ The dataframe with \code{vesselname_col} right-trimmed.
 Removes no rows -- exists mainly so it can be called conditionally inside
 \code{\link[=process_catch_data]{process_catch_data()}} when a vessel name column is present.
 }
+\examples{
+df <- data.frame(vessel = c("STAR", "STAR  "))
+trim_vesselname(df, "vessel")$vessel
+
+}
 \seealso{
 Other cleaning steps:
 \code{\link[=apply_pacific_mask]{apply_pacific_mask()}},

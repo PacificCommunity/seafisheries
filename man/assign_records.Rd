@@ -37,6 +37,20 @@ The covariance of the species fractions is singular when they sum to 1;
 it is inverted on its non-null subspace (pseudo-inverse), which gives the
 same distance as dropping one fraction.
 }
+\examples{
+mock <- mock_fisheries_data(processed = TRUE, years = 2005:2006)
+records <- assignment_vars(mock$records, "sp_hbf_latabs")
+# known fishery of each record: here, the simulated strategy
+truth <- merge(mock$set_ids, mock$truth, by = "set_uid")
+strategy <- truth$strategy[match(records$row_id, truth$row_id)]
+vars <- c("yft_fraction", "bet_fraction", "alb_fraction", "oth_fraction", "mean_hbf", "latAbs")
+complete <- !is.na(records$mean_hbf)
+fit <- fit_assignment(records[complete, ], strategy[complete], vars = vars, scenario = "sp_hbf_latabs")
+
+# records without HBF
+head(assign_records(fit, records[!complete, ]))
+
+}
 \seealso{
 Other fisheries assignment:
 \code{\link[=apply_clusters]{apply_clusters()}},

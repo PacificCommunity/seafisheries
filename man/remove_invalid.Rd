@@ -25,6 +25,11 @@ every other column still present in \code{df} for invalid values and warns
 (without removing anything), plus a total count of rows left with
 invalid values outside \code{required_cols}.
 }
+\examples{
+df <- data.frame(E = c(20, NA, 25), hbf = c(12, 10, NA))
+remove_invalid(df, required_cols = "E")
+
+}
 \seealso{
 Other cleaning steps:
 \code{\link[=apply_pacific_mask]{apply_pacific_mask()}},

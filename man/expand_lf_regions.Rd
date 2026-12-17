@@ -25,6 +25,12 @@ by the edges of the model cell containing their centre (e.g. 1x1 deg
 regions become the 2x2 deg cell they fall in), so that samples of the same
 model cell can be merged.
 }
+\examples{
+grid <- make_seapodym_grid(lat = c(-59, 5), lon = c(130, 290), res = 2)
+df <- data.frame(lon_from = 171, lon_to = 172, lat_from = -20, lat_to = -19)
+expand_lf_regions(df, grid)
+
+}
 \seealso{
 Other seapodym formatting:
 \code{\link[=apply_seapodym_mask]{apply_seapodym_mask()}},

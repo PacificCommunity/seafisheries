@@ -1,11 +1,14 @@
 Package: seafisheries
-Title: Clustering Tools for Fisheries Data
+Title: Prepare Fisheries Data for the SEAPODYM Model
 Version: 0.1.0
 Authors@R: 
     person("Romain", "Forestier", , "romainf@spc.int", role = c("aut", "cre"))
-Description: Functions and tutorials for processing and clustering fisheries 
-    operational data for use with SEAPODYM models. Includes coordinate conversion,
-    data cleaning, and spatial filtering utilities.
+Description: Turns raw tuna fisheries data (effort and catch, length
+    frequencies) into the fisheries input files of the SEAPODYM population
+    dynamics model. Includes the cleaning of logbook, observer and raised
+    data, the definition of longline fisheries from the clusters of the
+    'longlineTypology' package, outlier filters, the formatting of the
+    SEAPODYM files, and simulated data to try each step.
 License: MIT + file LICENSE
 Encoding: UTF-8
 Roxygen: list(markdown = TRUE)
@@ -28,6 +31,8 @@ Suggests:
     testthat (>= 3.0.0)
 VignetteBuilder: knitr
 Remotes: PacificCommunity/longlineTypology
+URL: https://github.com/PacificCommunity/seafisheries
+BugReports: https://github.com/PacificCommunity/seafisheries/issues
 Config/roxygen2/version: 8.0.0
 Config/testthat/edition: 3
 RoxygenNote: 8.0.0

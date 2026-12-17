@@ -15,6 +15,11 @@ The filtered dataframe.
 \description{
 Remove exact duplicate rows
 }
+\examples{
+df <- data.frame(vessel = c("A", "A", "B", "C"), E = c(20, 20, 0, 0), alb_n = c(5, 5, 3, 0))
+remove_duplicates(df)
+
+}
 \seealso{
 Other cleaning steps:
 \code{\link[=apply_pacific_mask]{apply_pacific_mask()}},

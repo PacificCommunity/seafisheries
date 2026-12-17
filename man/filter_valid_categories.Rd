@@ -21,6 +21,11 @@ Generic category-validity filter -- e.g. for strata codes, school types,
 or gear codes where only a known set of values is meaningful. Note this
 also drops NA values in \code{col}, since \code{NA \%in\% valid_values} is FALSE.
 }
+\examples{
+df <- data.frame(len = c(90, 85, 92), len_code = c("UF", "XX", NA))
+filter_valid_categories(df, "len_code", "UF")
+
+}
 \seealso{
 Other cleaning steps:
 \code{\link[=apply_pacific_mask]{apply_pacific_mask()}},

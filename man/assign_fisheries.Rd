@@ -68,6 +68,16 @@ that imputed values present in \code{df} are never used: \code{mean_hbf} and
 \code{hbf_cat} where \code{hbf_outlier} is not \code{"valid"}, and \code{mean_len} where
 \code{len_source} is \code{"imputed"} (when these columns exist).
 }
+\examples{
+mock <- mock_fisheries_data(processed = TRUE, years = 2005:2006)
+clusters <- longlineTypology::runClustering(mock$records, "sp_hbf_latabs", species = "alb",
+  n_pc = 3, sample_no = 200, kmeans_set = 3, max_k = 5,
+  B = 5, verbose = FALSE)
+k <- names(clusters$kmeans_full)[1]
+fisheries <- assign_fisheries(mock$records, clusters, k = k)
+table(fisheries$cluster, fisheries$source)
+
+}
 \seealso{
 Other fisheries assignment:
 \code{\link[=apply_clusters]{apply_clusters()}},

@@ -58,6 +58,18 @@ not enough effort to attach a catch rate to (kept apart, but part of the
 totals), \code{"none"} otherwise. Per group and variable with D > 0,
 operational + delta + dummy = raised.
 }
+\examples{
+raised <- data.frame(flag = "JP", latCent = c(-12.5, -17.5), lonCent = 172.5,
+  ymd = as.Date("2001-01-15"), E = c(100, 100), alb_w = c(10, 10))
+operational <- data.frame(flag = "JP", latCent = c(-12.5, -12.5), lonCent = 172.5,
+  ymd = as.Date("2001-01-15"), E = c(30, 10), alb_w = c(1, 4),
+  cluster = c(1, 2))
+
+res <- reconcile_delta(raised, operational, vars = c("E", "alb_w"))
+res$cells
+res$groups
+
+}
 \seealso{
 Other delta:
 \code{\link[=split_delta]{split_delta()}}

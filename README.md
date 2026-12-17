@@ -2,6 +2,7 @@
 # seafisheries
 
 <!-- badges: start -->
+[![R-CMD-check](https://github.com/PacificCommunity/seafisheries/actions/workflows/R-CMD-check.yaml/badge.svg)](https://github.com/PacificCommunity/seafisheries/actions/workflows/R-CMD-check.yaml)
 <!-- badges: end -->
 
 `seafisheries` turns raw Pacific tuna fisheries data (catch-effort and
@@ -29,23 +30,33 @@ Data handling for each species and gear is written as Quarto workflows in
 
 ```r
 # install.packages("remotes")
-remotes::install_github("PacificCommunity/seafisheries")
+remotes::install_github("PacificCommunity/seafisheries", dependencies = TRUE, build_vignettes = TRUE)
 ```
 
-`longlineTypology` is installed with it (`Remotes` field of `DESCRIPTION`).
-The PDF reports need `rmarkdown` and a LaTeX installation. Downloading the raw
-data needs `DBI`, `odbc` and access to the SPC SQL Server database.
+[longlineTypology](https://github.com/PacificCommunity/longlineTypology) is
+installed with it. Some parts need more:
+
+| To | Needed |
+|---|---|
+| use the functions and read the vignettes | nothing else |
+| make the PDF reports | LaTeX, e.g. `tinytex::install_tinytex()` |
+| render the documents of `workflows/` | a copy of the repository, [Quarto](https://quarto.org/docs/get-started/), LaTeX and the R package `here` |
+| download the raw data | the R packages `DBI` and `odbc`, and access to the SPC database |
 
 ## Vignettes
 
 They run on simulated data (`mock_fisheries_data()`), without access to the SPC
-database. Install the package with `build_vignettes = TRUE` to read them in R.
+database. If R does not find them, the package was installed without
+`build_vignettes = TRUE`.
 
 - `vignette("seafisheries")`: from raw data to a SEAPODYM file, how the albacore
   workflow is organised and how to write one for another species.
 - `vignette("cleaning")`: the cleaning steps, for effort and catch and for lengths.
 - `vignette("fisheries")`: the longline fisheries and the raised data.
 - `vignette("seapodym")`: outlier filter, model grid and SEAPODYM files.
+
+To try the whole workflow without the SPC data, follow "Running it on the mock
+data" in `vignette("seafisheries")`.
 
 ## Example: albacore workflow
 

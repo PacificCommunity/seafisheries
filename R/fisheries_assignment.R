@@ -30,6 +30,10 @@
 #' @return `df` with `total_n`, the scenario's `*_fraction` columns and
 #'   `latAbs` (re)computed.
 #'
+#' @examples
+#' df <- data.frame(latitude = -20.5, yft_n = 2, bet_n = 1, alb_n = 6, skj_n = 0, oth_n = 1)
+#' assignment_vars(df, "sp_hbf_latabs")
+#'
 #' @family fisheries assignment
 #' @export
 assignment_vars <- function(df, scenario, lat_col = "latitude") {
@@ -76,6 +80,17 @@ assignment_vars <- function(df, scenario, lat_col = "latitude") {
 #' @return Integer vector of cluster numbers, length `nrow(df)`, NA for
 #'   incomplete records. Attributes: `"label_map"` (saved number, merged and
 #'   renumbered number) and `"input_check"` (data.frame).
+#'
+#' @examples
+#' mock <- mock_fisheries_data(processed = TRUE, years = 2005:2006)
+#' clusters <- longlineTypology::runClustering(mock$records, "sp_hbf_latabs", species = "alb",
+#'   n_pc = 3, sample_no = 200, kmeans_set = 3, max_k = 5,
+#'   B = 5, verbose = FALSE)
+#' k <- names(clusters$kmeans_full)[1]
+#' records <- assignment_vars(mock$records, clusters$scenario)
+#' cl <- apply_clusters(records, clusters, k = k)
+#' table(cl, useNA = "ifany")
+#' attr(cl, "input_check")
 #'
 #' @family fisheries assignment
 #' @export
@@ -175,6 +190,17 @@ apply_clusters <- function(df, cluster_diag, k, merge = NULL, renumber = TRUE,
 #'
 #' @return An object of class `assignment_fit`.
 #'
+#' @examples
+#' mock <- mock_fisheries_data(processed = TRUE, years = 2005:2006)
+#' records <- assignment_vars(mock$records, "sp_hbf_latabs")
+#' # known fishery of each record: here, the simulated strategy
+#' truth <- merge(mock$set_ids, mock$truth, by = "set_uid")
+#' strategy <- truth$strategy[match(records$row_id, truth$row_id)]
+#' vars <- c("yft_fraction", "bet_fraction", "alb_fraction", "oth_fraction", "mean_hbf", "latAbs")
+#' complete <- !is.na(records$mean_hbf)
+#' fit <- fit_assignment(records[complete, ], strategy[complete], vars = vars, scenario = "sp_hbf_latabs")
+#' fit
+#'
 #' @family fisheries assignment
 #' @export
 fit_assignment <- function(df, cl, vars, prior = c("tiered", "global", "equal"),
@@ -254,6 +280,19 @@ print.assignment_fit <- function(x, ...) {
 #'   `margin` (half the score gap to the runner-up; small = near a boundary),
 #'   `n_vars` (variables used), `prior_tier` (prior used). Records without
 #'   any variable get NA.
+#'
+#' @examples
+#' mock <- mock_fisheries_data(processed = TRUE, years = 2005:2006)
+#' records <- assignment_vars(mock$records, "sp_hbf_latabs")
+#' # known fishery of each record: here, the simulated strategy
+#' truth <- merge(mock$set_ids, mock$truth, by = "set_uid")
+#' strategy <- truth$strategy[match(records$row_id, truth$row_id)]
+#' vars <- c("yft_fraction", "bet_fraction", "alb_fraction", "oth_fraction", "mean_hbf", "latAbs")
+#' complete <- !is.na(records$mean_hbf)
+#' fit <- fit_assignment(records[complete, ], strategy[complete], vars = vars, scenario = "sp_hbf_latabs")
+#'
+#' # records without HBF
+#' head(assign_records(fit, records[!complete, ]))
 #'
 #' @family fisheries assignment
 #' @export
@@ -375,6 +414,21 @@ assign_records <- function(fit, df, method = c("lda", "centroid"), prior = fit$p
 #'   accuracy; if the probability is reliable, accuracy is close to the mean
 #'   probability), `by_group` (if `by`), and the settings.
 #'
+#' @examples
+#' mock <- mock_fisheries_data(processed = TRUE, years = 2005:2006)
+#' records <- assignment_vars(mock$records, "sp_hbf_latabs")
+#' # known fishery of each record: here, the simulated strategy
+#' truth <- merge(mock$set_ids, mock$truth, by = "set_uid")
+#' strategy <- truth$strategy[match(records$row_id, truth$row_id)]
+#' vars <- c("yft_fraction", "bet_fraction", "alb_fraction", "oth_fraction", "mean_hbf", "latAbs")
+#' complete <- !is.na(records$mean_hbf)
+#' fit <- fit_assignment(records[complete, ], strategy[complete], vars = vars, scenario = "sp_hbf_latabs")
+#'
+#' check <- check_assignment(fit, records[complete, ], strategy[complete], hide = "mean_hbf",
+#'   weight_col = "E")
+#' check$accuracy
+#' check$by_cluster
+#'
 #' @family fisheries assignment
 #' @export
 check_assignment <- function(fit, df, cl, hide = NULL, weight_col = NULL, by = NULL,
@@ -445,6 +499,20 @@ check_assignment <- function(fit, df, cl, hide = NULL, weight_col = NULL, by = N
 #'
 #' @return A list as [check_assignment()], plus `by_purity` and `strata`
 #'   (the aggregates with `cluster`, `purity`, `assigned`, `prob`).
+#'
+#' @examples
+#' mock <- mock_fisheries_data(processed = TRUE, years = 2005:2006)
+#' records <- assignment_vars(mock$records, "sp_hbf_latabs")
+#' # known fishery of each record: here, the simulated strategy
+#' truth <- merge(mock$set_ids, mock$truth, by = "set_uid")
+#' strategy <- truth$strategy[match(records$row_id, truth$row_id)]
+#' vars <- c("yft_fraction", "bet_fraction", "alb_fraction", "oth_fraction", "mean_hbf", "latAbs")
+#' complete <- !is.na(records$mean_hbf)
+#' fit <- fit_assignment(records[complete, ], strategy[complete], vars = vars, scenario = "sp_hbf_latabs")
+#'
+#' check <- check_strata_assignment(fit, records[complete, ], strategy[complete])
+#' check$accuracy
+#' check$by_purity
 #'
 #' @family fisheries assignment
 #' @export

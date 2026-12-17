@@ -30,6 +30,11 @@ rows sharing the same \code{id_col} agree on a single valid code -- if so,
 applies it. Rows with no consistent code among trip-mates are left
 unchanged (to be dropped later, e.g. via \code{filter_valid_categories()}).
 }
+\examples{
+df <- data.frame(id = c(1, 1, 2, 2), len_code = c("UF", "NM", "SD", "UF"))
+infer_len_code_from_trip(df)
+
+}
 \seealso{
 Other cleaning steps:
 \code{\link[=apply_pacific_mask]{apply_pacific_mask()}},

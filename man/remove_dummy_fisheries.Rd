@@ -27,6 +27,14 @@ A row is a dummy fishery if the sum across \code{catch_cols} is > 0 while
 \code{effort_col} is 0. Pass a single column name to replicate checking one
 species only; pass several to sum across species.
 }
+\examples{
+df <- data.frame(vessel = c("A", "A", "B", "C"), E = c(20, 20, 0, 0), alb_n = c(5, 5, 3, 0))
+remove_dummy_fisheries(df, catch_cols = "alb_n", effort_col = "E")
+
+# keep the removed records
+remove_dummy_fisheries(df, "alb_n", "E", return_dummy = TRUE)$dummy
+
+}
 \seealso{
 Other cleaning steps:
 \code{\link[=apply_pacific_mask]{apply_pacific_mask()}},

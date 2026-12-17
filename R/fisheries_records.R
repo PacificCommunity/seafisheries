@@ -46,6 +46,15 @@
 #'   (the `assignment_fit`), `"label_map"` and `"input_check"` (from
 #'   [apply_clusters()]).
 #'
+#' @examples
+#' mock <- mock_fisheries_data(processed = TRUE, years = 2005:2006)
+#' clusters <- longlineTypology::runClustering(mock$records, "sp_hbf_latabs", species = "alb",
+#'   n_pc = 3, sample_no = 200, kmeans_set = 3, max_k = 5,
+#'   B = 5, verbose = FALSE)
+#' k <- names(clusters$kmeans_full)[1]
+#' fisheries <- assign_fisheries(mock$records, clusters, k = k)
+#' table(fisheries$cluster, fisheries$source)
+#'
 #' @family fisheries assignment
 #' @export
 assign_fisheries <- function(df, cluster_diag, k, merge = NULL, renumber = TRUE,
@@ -122,6 +131,11 @@ assign_fisheries <- function(df, cluster_diag, k, merge = NULL, renumber = TRUE,
 #' @return `set_ids` joined with `records` (sets whose record is not in
 #'   `records` are dropped), with `type` and `set_id`. Stops if a set gets more
 #'   than one fishery; warns when sets are dropped or records have no set.
+#'
+#' @examples
+#' set_ids <- data.frame(row_id = c(1, 1, 2), set_uid = c("cap_10", "obs_11", "cap_12"))
+#' records <- data.frame(row_id = 1:2, cluster = c(3, 5))
+#' set_fisheries(set_ids, records)
 #'
 #' @family fisheries assignment
 #' @export

@@ -51,6 +51,22 @@ agreement between the discriminant analysis and the k-means assignment
 with every variable; \code{hide = "mean_hbf"} measures how well records without
 HBF are assigned. In-sample when \code{df} holds the reference records of \code{fit}.
 }
+\examples{
+mock <- mock_fisheries_data(processed = TRUE, years = 2005:2006)
+records <- assignment_vars(mock$records, "sp_hbf_latabs")
+# known fishery of each record: here, the simulated strategy
+truth <- merge(mock$set_ids, mock$truth, by = "set_uid")
+strategy <- truth$strategy[match(records$row_id, truth$row_id)]
+vars <- c("yft_fraction", "bet_fraction", "alb_fraction", "oth_fraction", "mean_hbf", "latAbs")
+complete <- !is.na(records$mean_hbf)
+fit <- fit_assignment(records[complete, ], strategy[complete], vars = vars, scenario = "sp_hbf_latabs")
+
+check <- check_assignment(fit, records[complete, ], strategy[complete], hide = "mean_hbf",
+  weight_col = "E")
+check$accuracy
+check$by_cluster
+
+}
 \seealso{
 Other fisheries assignment:
 \code{\link[=apply_clusters]{apply_clusters()}},

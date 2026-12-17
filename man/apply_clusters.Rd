@@ -56,6 +56,18 @@ complete records of the fit years are scaled with the saved parameters:
 each variable should have a mean near 0 and a sd near 1. Departures are
 returned as the \code{"input_check"} attribute and raise a warning.
 }
+\examples{
+mock <- mock_fisheries_data(processed = TRUE, years = 2005:2006)
+clusters <- longlineTypology::runClustering(mock$records, "sp_hbf_latabs", species = "alb",
+  n_pc = 3, sample_no = 200, kmeans_set = 3, max_k = 5,
+  B = 5, verbose = FALSE)
+k <- names(clusters$kmeans_full)[1]
+records <- assignment_vars(mock$records, clusters$scenario)
+cl <- apply_clusters(records, clusters, k = k)
+table(cl, useNA = "ifany")
+attr(cl, "input_check")
+
+}
 \seealso{
 Other fisheries assignment:
 \code{\link[=assign_fisheries]{assign_fisheries()}},

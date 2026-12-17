@@ -32,6 +32,11 @@ imputed or otherwise corrected: only \code{hbf_col} is blanked, rows are
 kept, so other catch/effort fields on the same row stay usable and
 downstream analyses needing \code{hbf} handle the missingness explicitly.
 }
+\examples{
+df <- data.frame(hbf = c(12, NA, 0, 28, 150))
+treat_hbf(df, threshold = 50)
+
+}
 \seealso{
 Other cleaning steps:
 \code{\link[=apply_pacific_mask]{apply_pacific_mask()}},

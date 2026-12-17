@@ -32,6 +32,16 @@ cell containing its centre when the record is at most as large as a model
 cell, or any model cell whose centre lies inside it when it is larger
 (e.g. 5 deg records on a 1 or 2 deg model).
 }
+\examples{
+grid <- make_seapodym_grid(lat = c(-55, 65), lon = c(89, 289), res = 1,
+  mask_file = system.file("extdata/masks/mask_era5_np_1deg_po_cor_noIO.txt",
+  package = "seafisheries"))
+mask <- read_seapodym_mask(grid)
+# the second position is in Australia
+df <- data.frame(lat = c(-20.5, -25.5), lon = c(170.5, 135.5), res = 1, C = 1)
+apply_seapodym_mask(df, mask, grid)
+
+}
 \seealso{
 Other seapodym formatting:
 \code{\link[=expand_lf_regions]{expand_lf_regions()}},

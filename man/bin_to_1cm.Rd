@@ -26,6 +26,10 @@ any pre-existing \code{id} column -- the original's \code{mutate(id = row_number
 would have clobbered a real trip ID with a meaningless row counter if one
 was already present in the data.
 }
+\examples{
+bin_to_1cm(data.frame(len = c(90, 92), count = c(4, 6), LSTRAT = 2))
+
+}
 \seealso{
 Other cleaning steps:
 \code{\link[=apply_pacific_mask]{apply_pacific_mask()}},

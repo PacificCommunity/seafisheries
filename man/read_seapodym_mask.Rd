@@ -19,6 +19,14 @@ A data frame of the model cells: \code{lat}, \code{lon} (centres), \code{value}
 \description{
 SEAPODYM mask as a table of cells
 }
+\examples{
+grid <- make_seapodym_grid(lat = c(-55, 65), lon = c(89, 289), res = 1,
+  mask_file = system.file("extdata/masks/mask_era5_np_1deg_po_cor_noIO.txt",
+  package = "seafisheries"))
+mask <- read_seapodym_mask(grid)
+table(mask$value)
+
+}
 \seealso{
 Other seapodym formatting:
 \code{\link[=apply_seapodym_mask]{apply_seapodym_mask()}},

@@ -19,6 +19,11 @@ The filtered dataframe.
 \description{
 Remove zero fisheries (zero catch and zero effort)
 }
+\examples{
+df <- data.frame(vessel = c("A", "A", "B", "C"), E = c(20, 20, 0, 0), alb_n = c(5, 5, 3, 0))
+remove_zero_fisheries(df, catch_cols = "alb_n", effort_col = "E")
+
+}
 \seealso{
 Other cleaning steps:
 \code{\link[=apply_pacific_mask]{apply_pacific_mask()}},

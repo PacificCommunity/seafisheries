@@ -52,6 +52,18 @@ else the global proportions. Counts are smoothed (+0.5) so that no fishery
 has a zero prior. A \code{"year"} grouping column is built from \code{date_col} if
 absent, as is \code{"decade"}.
 }
+\examples{
+mock <- mock_fisheries_data(processed = TRUE, years = 2005:2006)
+records <- assignment_vars(mock$records, "sp_hbf_latabs")
+# known fishery of each record: here, the simulated strategy
+truth <- merge(mock$set_ids, mock$truth, by = "set_uid")
+strategy <- truth$strategy[match(records$row_id, truth$row_id)]
+vars <- c("yft_fraction", "bet_fraction", "alb_fraction", "oth_fraction", "mean_hbf", "latAbs")
+complete <- !is.na(records$mean_hbf)
+fit <- fit_assignment(records[complete, ], strategy[complete], vars = vars, scenario = "sp_hbf_latabs")
+fit
+
+}
 \seealso{
 Other fisheries assignment:
 \code{\link[=apply_clusters]{apply_clusters()}},

@@ -64,6 +64,21 @@ Performance note: each row/group independently re-filters and re-scans
 Not restructured here, fine at moderate size, may be slow for very
 large fisheries.
 }
+\examples{
+# effort and catch: the last CPUE is far above its neighbours
+ec <- data.frame(f = 1, yr = 2001, mm = 1, lat = -20.5, lon = 170.5, E = c(20, 20, 20, 20, 0.2),
+  C = c(1, 1.2, 0.9, 1.1, 1))
+ec$CPUE <- ec$C / ec$E
+out <- apply_hampel(ec, type = "CE", year_window = 5, radius_km = 500, k = 7)
+out[, c("E", "adjusted_E", "C", "is_adjusted")]
+
+# lengths: the sample of March is removed
+lf <- data.frame(f = 1, yr = 2001, mm = 1:5, lon_from = 170, lon_to = 175, lat_from = -20,
+  lat_to = -15, len = c(90, 92, 36, 91, 93), count = 10)
+out <- apply_hampel(lf, type = "LF", month_window = 6, k = 7)
+out$mm
+
+}
 \seealso{
 Other hampel filter:
 \code{\link[=calculate_distance]{calculate_distance()}},

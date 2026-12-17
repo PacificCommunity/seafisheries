@@ -6,3 +6,4 @@
 ^outputs$
 ^precommit_check\.R$
 ^[^/]*\.zip$
+^\.github$

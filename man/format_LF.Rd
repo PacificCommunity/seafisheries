@@ -48,3 +48,14 @@ unique lon/lat bounding boxes, writes a region lookup table to an RDS
 file, and writes the LF records to a tab-delimited text file in the
 format expected by SEAPODYM.
 }
+\examples{
+# one row per sample, one column per length class
+lf <- data.frame(lon_from = 170, lon_to = 175, lat_from = -20, lat_to = -15,
+  yr = 2001, qtr = 1:2, mm = c(2, 5), f = 1,
+  "90" = c(3, 5), "91" = c(6, 2), check.names = FALSE)
+file <- tempfile(fileext = ".txt")
+format_LF(lf, file, file_regions = tempfile(fileext = ".RDS"), length_bins = 90:91,
+  min_len = 90, progress = FALSE)
+readLines(file)
+
+}

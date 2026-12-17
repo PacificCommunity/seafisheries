@@ -30,6 +30,10 @@ strings like "NULL" that coerce to NA), are recoded to -1 ("Unknown",
 per \code{school_type_lookup}). Logs a breakdown of exactly which original codes
 (and how many NAs) got recoded, not just an aggregate count.
 }
+\examples{
+treat_school(data.frame(school = c(1, 4, NA, 99)))
+
+}
 \seealso{
 Other cleaning steps:
 \code{\link[=apply_pacific_mask]{apply_pacific_mask()}},

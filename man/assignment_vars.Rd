@@ -26,6 +26,11 @@ skipjack is counted as "other") and the absolute latitude. Fractions are
 set to NA for records without any catch in numbers (\code{total_n} 0 or NA):
 such records cannot be placed in the species composition space.
 }
+\examples{
+df <- data.frame(latitude = -20.5, yft_n = 2, bet_n = 1, alb_n = 6, skj_n = 0, oth_n = 1)
+assignment_vars(df, "sp_hbf_latabs")
+
+}
 \seealso{
 Other fisheries assignment:
 \code{\link[=apply_clusters]{apply_clusters()}},

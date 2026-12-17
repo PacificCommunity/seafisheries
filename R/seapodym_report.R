@@ -9,6 +9,14 @@
 #'   `lon`, `res`, `E`, `C`. A warning is given if the record counts of the
 #'   header do not match the records.
 #'
+#' @examples
+#' ec <- data.frame(f = c(1, 1, 2), yr = 2001, mm = c(1, 2, 1), dd = 15, gr = "L",
+#'   lat = c(-20.5, -21.5, -10.5), lon = 170.5, res = 1,
+#'   E = c(20, 25, 22), C = c(1.2, 0.8, 0.3))
+#' file <- tempfile(fileext = ".txt")
+#' format_EC(ec, file, progress = FALSE)
+#' read_seapodym_EC(file)
+#'
 #' @family seapodym formatting
 #' @export
 read_seapodym_EC <- function(file) {
@@ -38,6 +46,16 @@ read_seapodym_EC <- function(file) {
 #' @return A list: `samples` (data frame `yr`, `qtr`, `mm`, `f`, `reg` and one
 #'   column per length bin), `regions` (`reg`, `lon_from`, `lon_to`,
 #'   `lat_from`, `lat_to`) and `bins` (lower length of each bin, cm).
+#'
+#' @examples
+#' # one row per sample, one column per length class
+#' lf <- data.frame(lon_from = 170, lon_to = 175, lat_from = -20, lat_to = -15,
+#'   yr = 2001, qtr = 1:2, mm = c(2, 5), f = 1,
+#'   "90" = c(3, 5), "91" = c(6, 2), check.names = FALSE)
+#' file <- tempfile(fileext = ".txt")
+#' format_LF(lf, file, file_regions = tempfile(fileext = ".RDS"), length_bins = 90:91,
+#'   min_len = 90, progress = FALSE)
+#' read_seapodym_LF(file)
 #'
 #' @family seapodym formatting
 #' @export
@@ -83,6 +101,16 @@ read_seapodym_LF <- function(file) {
 #' @param quiet Logical; passed to [rmarkdown::render()]. Default TRUE.
 #'
 #' @return The path of the PDF, invisibly.
+#'
+#' @examples
+#' \dontrun{
+#' ec <- data.frame(f = c(1, 1, 2), yr = 2001, mm = c(1, 2, 1), dd = 15, gr = "L",
+#'   lat = c(-20.5, -21.5, -10.5), lon = 170.5, res = 1,
+#'   E = c(20, 25, 22), C = c(1.2, 0.8, 0.3))
+#' ec_file <- tempec_file(ec_fileext = ".txt")
+#' format_EC(ec, ec_file, progress = FALSE)
+#' seapodym_fisheries_report(ec_file, output_file = "fisheries.pdf", species = "ALB")
+#' }
 #'
 #' @family seapodym formatting
 #' @export

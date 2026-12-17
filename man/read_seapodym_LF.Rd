@@ -19,6 +19,17 @@ Reads a file written by \code{\link[=format_LF]{format_LF()}}: numbers of region
 records, the regions, the length bins, a header line, then one sample per
 line (year, quarter, month, fishery, region, counts per length bin).
 }
+\examples{
+# one row per sample, one column per length class
+lf <- data.frame(lon_from = 170, lon_to = 175, lat_from = -20, lat_to = -15,
+  yr = 2001, qtr = 1:2, mm = c(2, 5), f = 1,
+  "90" = c(3, 5), "91" = c(6, 2), check.names = FALSE)
+file <- tempfile(fileext = ".txt")
+format_LF(lf, file, file_regions = tempfile(fileext = ".RDS"), length_bins = 90:91,
+  min_len = 90, progress = FALSE)
+read_seapodym_LF(file)
+
+}
 \seealso{
 Other seapodym formatting:
 \code{\link[=apply_seapodym_mask]{apply_seapodym_mask()}},

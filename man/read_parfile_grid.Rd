@@ -20,6 +20,14 @@ Reads the domain, resolution and mask file of a SEAPODYM parameter file
 \code{longitudeMax}) are the outer cell edges. The resolution is \code{space_reso}
 (degrees) if present, else \code{deltaX} (minutes) / 60.
 }
+\examples{
+parfile <- tempfile(fileext = ".xml")
+writeLines(c('<latitudeMin value="-59"/>', '<latitudeMax value="5"/>',
+  '<longitudeMin value="130"/>', '<longitudeMax value="290"/>',
+  '<deltaX value="120"/>'), parfile)
+str(read_parfile_grid(parfile))
+
+}
 \seealso{
 Other seapodym formatting:
 \code{\link[=apply_seapodym_mask]{apply_seapodym_mask()}},

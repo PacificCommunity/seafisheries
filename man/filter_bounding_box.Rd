@@ -25,6 +25,11 @@ or coarser strata). No default range is provided (unlike
 \code{lon_range}) to avoid a self-referential default -- pass the package
 constants explicitly if you want the same bounds.
 }
+\examples{
+df <- data.frame(lat = c(-20, 10), lon = c(170, 200))
+filter_bounding_box(df, "lat", "lon", lat_range = c(-50, 0), lon_range = c(130, 290))
+
+}
 \seealso{
 Other cleaning steps:
 \code{\link[=apply_pacific_mask]{apply_pacific_mask()}},

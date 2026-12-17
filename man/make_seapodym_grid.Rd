@@ -21,6 +21,13 @@ A grid list, as \code{\link[=read_parfile_grid]{read_parfile_grid()}} (dates NA)
 Same structure as \code{\link[=read_parfile_grid]{read_parfile_grid()}}, built from values given directly
 (e.g. in the workflow config) instead of a parfile.
 }
+\examples{
+grid <- make_seapodym_grid(lat = c(-55, 65), lon = c(89, 289), res = 1,
+  mask_file = system.file("extdata/masks/mask_era5_np_1deg_po_cor_noIO.txt",
+  package = "seafisheries"))
+str(grid)
+
+}
 \seealso{
 Other seapodym formatting:
 \code{\link[=apply_seapodym_mask]{apply_seapodym_mask()}},

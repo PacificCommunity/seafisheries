@@ -87,6 +87,24 @@ dummy/zero fisheries, so pass whichever species/catch columns are present
 and relevant for your gear -- e.g. \verb{_n} (count) columns for longline where
 available, \verb{_w} (weight) columns for purse seine where \verb{_n} isn't present.
 }
+\examples{
+mock <- mock_fisheries_data(years = 2005)
+obs <- mock$EC_LL_obs
+df <- data.frame(vesselname = obs$vessel_name, ymd = obs$set_date, latitude = obs$set_start_lat,
+  longitude = obs$set_start_lon, E = obs$hook_set / 100, hbf = obs$hk_bt_flt,
+  alb_n = obs$alb_n)
+df <- convert_coordinates_df(df)
+df$latCent <- roundTo.5(df$latitude)
+df$lonCent <- roundTo.5(df$longitude)
+mask <- readRDS(system.file("extdata/masks/pmask_lookup.RDS", package = "seafisheries"))
+
+clean <- process_catch_data(df, required_cols = c("ymd", "latitude", "longitude", "E"),
+  catch_cols = "alb_n", effort_col = "E", lat_col = "latCent",
+  lon_col = "lonCent", pmask_lookup = mask, gear = "L",
+  vesselname_col = "vesselname")
+c(before = nrow(df), after = nrow(clean))
+
+}
 \seealso{
 Other cleaning steps:
 \code{\link[=apply_pacific_mask]{apply_pacific_mask()}},

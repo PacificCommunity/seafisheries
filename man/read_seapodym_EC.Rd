@@ -18,6 +18,15 @@ header do not match the records.
 Reads a file written by \code{\link[=format_EC]{format_EC()}}: number of fisheries, number of
 records per fishery, a header line, then one record per line.
 }
+\examples{
+ec <- data.frame(f = c(1, 1, 2), yr = 2001, mm = c(1, 2, 1), dd = 15, gr = "L",
+  lat = c(-20.5, -21.5, -10.5), lon = 170.5, res = 1,
+  E = c(20, 25, 22), C = c(1.2, 0.8, 0.3))
+file <- tempfile(fileext = ".txt")
+format_EC(ec, file, progress = FALSE)
+read_seapodym_EC(file)
+
+}
 \seealso{
 Other seapodym formatting:
 \code{\link[=apply_seapodym_mask]{apply_seapodym_mask()}},

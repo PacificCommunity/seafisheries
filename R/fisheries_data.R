@@ -628,6 +628,10 @@ customRound <- function(x) {
 #'
 #' @return The filtered dataframe.
 #'
+#' @examples
+#' df <- data.frame(E = c(20, NA, 25), hbf = c(12, 10, NA))
+#' remove_invalid(df, required_cols = "E")
+#'
 #' @family cleaning steps
 #' @export
 remove_invalid <- function(df, required_cols) {
@@ -672,6 +676,13 @@ remove_invalid <- function(df, required_cols) {
 #'   If `return_dummy = TRUE`: a list with elements `data` (filtered
 #'   dataframe) and `dummy` (the removed rows).
 #'
+#' @examples
+#' df <- data.frame(vessel = c("A", "A", "B", "C"), E = c(20, 20, 0, 0), alb_n = c(5, 5, 3, 0))
+#' remove_dummy_fisheries(df, catch_cols = "alb_n", effort_col = "E")
+#'
+#' # keep the removed records
+#' remove_dummy_fisheries(df, "alb_n", "E", return_dummy = TRUE)$dummy
+#'
 #' @family cleaning steps
 #' @export
 remove_dummy_fisheries <- function(df, catch_cols, effort_col, return_dummy = FALSE) {
@@ -693,6 +704,10 @@ remove_dummy_fisheries <- function(df, catch_cols, effort_col, return_dummy = FA
 #' @inheritParams remove_dummy_fisheries
 #'
 #' @return The filtered dataframe.
+#'
+#' @examples
+#' df <- data.frame(vessel = c("A", "A", "B", "C"), E = c(20, 20, 0, 0), alb_n = c(5, 5, 3, 0))
+#' remove_zero_fisheries(df, catch_cols = "alb_n", effort_col = "E")
 #'
 #' @family cleaning steps
 #' @export
@@ -734,6 +749,10 @@ remove_outliers_sd <- function(df, col, n_sd = 3) {
 #'
 #' @return The filtered dataframe.
 #'
+#' @examples
+#' df <- data.frame(vessel = c("A", "A", "B", "C"), E = c(20, 20, 0, 0), alb_n = c(5, 5, 3, 0))
+#' remove_duplicates(df)
+#'
 #' @family cleaning steps
 #' @export
 remove_duplicates <- function(df) {
@@ -755,6 +774,12 @@ remove_duplicates <- function(df) {
 #' @param pmask_lookup A lookup dataframe with columns `latCent`, `lonCent`.
 #'
 #' @return The filtered dataframe.
+#'
+#' @examples
+#' mask <- readRDS(system.file("extdata/masks/pmask_lookup.RDS", package = "seafisheries"))
+#' # the second position is in Australia
+#' df <- data.frame(latCent = c(-20.5, -25.5), lonCent = c(170.5, 135.5))
+#' apply_pacific_mask(df, "latCent", "lonCent", mask)
 #'
 #' @family cleaning steps
 #' @export
@@ -803,6 +828,12 @@ apply_pacific_mask <- function(df, lat_col, lon_col, pmask_lookup) {
 #'
 #' @return The filtered dataframe, or if `return_removed = TRUE` a list with
 #'   `data` (filtered) and `removed` (rows below `min_temp`).
+#'
+#' @examples
+#' mask_file <- system.file("extdata/masks/temp_mask.RDS", package = "seafisheries")
+#' df <- data.frame(ymd = as.Date("2001-07-03"), latCent = c(-20.5, -50.5), lonCent = 190.5)
+#' apply_temperature_mask(df, mask_file, min_temp = 10, lat_col = "latCent",
+#'   lon_col = "lonCent", date_col = "ymd")
 #'
 #' @family cleaning steps
 #' @export
@@ -878,6 +909,10 @@ apply_temperature_mask <- function(df, mask_file, min_temp = 10,
 #'   rows where `hbf_col` was already NA on input -- distinct from
 #'   `"valid"`, which means a value was recorded and is plausible.
 #'
+#' @examples
+#' df <- data.frame(hbf = c(12, NA, 0, 28, 150))
+#' treat_hbf(df, threshold = 50)
+#'
 #' @family cleaning steps
 #' @export
 treat_hbf <- function(df, hbf_col = "hbf", threshold = 55) {
@@ -930,6 +965,9 @@ treat_hbf <- function(df, hbf_col = "hbf", threshold = 55) {
 #' @return The dataframe with `school_col` recoded to numeric: valid values
 #'   unchanged, out-of-set and missing values set to -1.
 #'
+#' @examples
+#' treat_school(data.frame(school = c(1, 4, NA, 99)))
+#'
 #' @family cleaning steps
 #' @export
 treat_school <- function(df, school_col = "school", valid_codes = school_type_lookup$school_type_id) {
@@ -971,6 +1009,10 @@ treat_school <- function(df, school_col = "school", valid_codes = school_type_lo
 #' @param vesselname_col Character; name of the vessel name column.
 #'
 #' @return The dataframe with `vesselname_col` right-trimmed.
+#'
+#' @examples
+#' df <- data.frame(vessel = c("STAR", "STAR  "))
+#' trim_vesselname(df, "vessel")$vessel
 #'
 #' @family cleaning steps
 #' @export
@@ -1032,6 +1074,23 @@ trim_vesselname <- function(df, vesselname_col) {
 #' @return If `return_dummy = FALSE` (default): the cleaned dataframe.
 #'   If `return_dummy = TRUE`: a list with elements `data` (cleaned
 #'   dataframe) and `dummy_fisheries` (the removed dummy-fishery rows).
+#'
+#' @examples
+#' mock <- mock_fisheries_data(years = 2005)
+#' obs <- mock$EC_LL_obs
+#' df <- data.frame(vesselname = obs$vessel_name, ymd = obs$set_date, latitude = obs$set_start_lat,
+#'   longitude = obs$set_start_lon, E = obs$hook_set / 100, hbf = obs$hk_bt_flt,
+#'   alb_n = obs$alb_n)
+#' df <- convert_coordinates_df(df)
+#' df$latCent <- roundTo.5(df$latitude)
+#' df$lonCent <- roundTo.5(df$longitude)
+#' mask <- readRDS(system.file("extdata/masks/pmask_lookup.RDS", package = "seafisheries"))
+#'
+#' clean <- process_catch_data(df, required_cols = c("ymd", "latitude", "longitude", "E"),
+#'   catch_cols = "alb_n", effort_col = "E", lat_col = "latCent",
+#'   lon_col = "lonCent", pmask_lookup = mask, gear = "L",
+#'   vesselname_col = "vesselname")
+#' c(before = nrow(df), after = nrow(clean))
 #'
 #' @family cleaning steps
 #' @export
@@ -1131,6 +1190,10 @@ fill_missing_month <- function(df, mm_col = "mm", qtr_col = "qtr") {
 #'
 #' @return The filtered dataframe.
 #'
+#' @examples
+#' df <- data.frame(len = c(90, 85, 92), len_code = c("UF", "XX", NA))
+#' filter_valid_categories(df, "len_code", "UF")
+#'
 #' @family cleaning steps
 #' @export
 filter_valid_categories <- function(df, col, valid_values) {
@@ -1199,6 +1262,10 @@ compute_grid_center <- function(df, strat_col, lookup, lon_col, lat_col) {
 #' @param lat_range,lon_range Numeric vectors of length 2.
 #'
 #' @return The filtered dataframe.
+#'
+#' @examples
+#' df <- data.frame(lat = c(-20, 10), lon = c(170, 200))
+#' filter_bounding_box(df, "lat", "lon", lat_range = c(-50, 0), lon_range = c(130, 290))
 #'
 #' @family cleaning steps
 #' @export
@@ -1308,6 +1375,9 @@ floor_lf_lengths <- function(df, group_cols, len_col = "len", freq_col = "count"
 #' @return The disaggregated dataframe (base data.frame), `LSTRAT` reset to
 #'   1 throughout.
 #'
+#' @examples
+#' bin_to_1cm(data.frame(len = c(90, 92), count = c(4, 6), LSTRAT = 2))
+#'
 #' @family cleaning steps
 #' @export
 bin_to_1cm <- function(df) {
@@ -1355,6 +1425,22 @@ bin_to_1cm <- function(df) {
 #'   Default 3.
 #'
 #' @return The cleaned dataframe.
+#'
+#' @examples
+#' mock <- mock_fisheries_data(years = 2005)
+#' lf <- subset(mock$LF_agg, SP_ID == "ALB" & GR == "L",
+#'   c(YR, QTR, MON, FLAG_ID, ASTRAT, LAT_SHORT, LON_SHORT, LEN, FREQ))
+#' names(lf) <- c("yr", "qtr", "mm", "flag", "ASTRAT", "latitude", "longitude", "len", "count")
+#' lf <- convert_coordinates_df(lf)
+#'
+#' # offset from the corner to the centre of the cell
+#' strata <- data.frame(ASTRAT = "5", lon_offset = 2.5, lat_offset = 2.5)
+#' clean <- process_lf_data(lf, required_cols = c("latitude", "longitude", "len"),
+#'   strat_col = "ASTRAT", valid_strat = "5", strat_lookup = strata,
+#'   lon_col = "longitude", lat_col = "latitude",
+#'   lat_range = lat_range, lon_range = lon_range,
+#'   group_cols = c("yr", "qtr", "flag", "latCent", "lonCent"))
+#' head(clean, 3)
 #'
 #' @family cleaning steps
 #' @export
@@ -1518,6 +1604,10 @@ standardize_length_code <- function(df, len_col = "len", code_col = "len_code",
 #'   Default c("UF","SD","PS","US").
 #'
 #' @return `df` with `code_col` recovered where possible.
+#'
+#' @examples
+#' df <- data.frame(id = c(1, 1, 2, 2), len_code = c("UF", "NM", "SD", "UF"))
+#' infer_len_code_from_trip(df)
 #'
 #' @family cleaning steps
 #' @export
@@ -1770,6 +1860,20 @@ hampel_CE_batch <- function(df, year_window, radius_km, k, mad_scale = 1.4826) {
 #'   `df` (at region x date x len resolution) with outlier region/date
 #'   combinations removed.
 #'
+#' @examples
+#' # effort and catch: the last CPUE is far above its neighbours
+#' ec <- data.frame(f = 1, yr = 2001, mm = 1, lat = -20.5, lon = 170.5, E = c(20, 20, 20, 20, 0.2),
+#'   C = c(1, 1.2, 0.9, 1.1, 1))
+#' ec$CPUE <- ec$C / ec$E
+#' out <- apply_hampel(ec, type = "CE", year_window = 5, radius_km = 500, k = 7)
+#' out[, c("E", "adjusted_E", "C", "is_adjusted")]
+#'
+#' # lengths: the sample of March is removed
+#' lf <- data.frame(f = 1, yr = 2001, mm = 1:5, lon_from = 170, lon_to = 175, lat_from = -20,
+#'   lat_to = -15, len = c(90, 92, 36, 91, 93), count = 10)
+#' out <- apply_hampel(lf, type = "LF", month_window = 6, k = 7)
+#' out$mm
+#'
 #' @family hampel filter
 #' @export
 apply_hampel <- function(df, type, year_window = NULL, radius_km = NULL,
@@ -1940,6 +2044,14 @@ summarise_region <- function(df, lat_col, lon_col, value_col = NULL) {
 #' @return Invisibly \code{NULL}. Called for its side effects: writes
 #'   \code{file} (tab-delimited text).
 #'
+#' @examples
+#' ec <- data.frame(f = c(1, 1, 2), yr = 2001, mm = c(1, 2, 1), dd = 15, gr = "L",
+#'   lat = c(-20.5, -21.5, -10.5), lon = 170.5, res = 1,
+#'   E = c(20, 25, 22), C = c(1.2, 0.8, 0.3))
+#' file <- tempfile(fileext = ".txt")
+#' format_EC(ec, file, progress = FALSE)
+#' readLines(file)
+#'
 #' @export
 format_EC <- function(df, file, progress = interactive()){
 		nb_fisheries <- length(unique(df$f))
@@ -1988,6 +2100,16 @@ format_EC <- function(df, file, progress = interactive()){
 #'
 #' @return Invisibly \code{NULL}. Called for its side effects: writes
 #'   \code{file_regions} (RDS) and \code{file} (tab-delimited text).
+#'
+#' @examples
+#' # one row per sample, one column per length class
+#' lf <- data.frame(lon_from = 170, lon_to = 175, lat_from = -20, lat_to = -15,
+#'   yr = 2001, qtr = 1:2, mm = c(2, 5), f = 1,
+#'   "90" = c(3, 5), "91" = c(6, 2), check.names = FALSE)
+#' file <- tempfile(fileext = ".txt")
+#' format_LF(lf, file, file_regions = tempfile(fileext = ".RDS"), length_bins = 90:91,
+#'   min_len = 90, progress = FALSE)
+#' readLines(file)
 #'
 #' @export
 format_LF <- function(df, file, file_regions, length_bins, min_len, len_binsize=1,

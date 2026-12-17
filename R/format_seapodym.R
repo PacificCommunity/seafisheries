@@ -19,6 +19,13 @@
 #'   `lon_centres`, `mask_file` (strdir + str_file_mask, NA if absent),
 #'   `first_date`, `last_date` (save_first_date / save_last_date, NA if absent).
 #'
+#' @examples
+#' parfile <- tempfile(fileext = ".xml")
+#' writeLines(c('<latitudeMin value="-59"/>', '<latitudeMax value="5"/>',
+#'   '<longitudeMin value="130"/>', '<longitudeMax value="290"/>',
+#'   '<deltaX value="120"/>'), parfile)
+#' str(read_parfile_grid(parfile))
+#'
 #' @family seapodym formatting
 #' @export
 read_parfile_grid <- function(parfile) {
@@ -63,6 +70,12 @@ read_parfile_grid <- function(parfile) {
 #'
 #' @return A grid list, as [read_parfile_grid()] (dates NA).
 #'
+#' @examples
+#' grid <- make_seapodym_grid(lat = c(-55, 65), lon = c(89, 289), res = 1,
+#'   mask_file = system.file("extdata/masks/mask_era5_np_1deg_po_cor_noIO.txt",
+#'   package = "seafisheries"))
+#' str(grid)
+#'
 #' @family seapodym formatting
 #' @export
 make_seapodym_grid <- function(lat, lon, res, mask_file = NA_character_) {
@@ -85,6 +98,13 @@ make_seapodym_grid <- function(lat, lon, res, mask_file = NA_character_) {
 #'
 #' @return A data frame of the model cells: `lat`, `lon` (centres), `value`
 #'   (0 = land, 1-3 = number of vertical layers).
+#'
+#' @examples
+#' grid <- make_seapodym_grid(lat = c(-55, 65), lon = c(89, 289), res = 1,
+#'   mask_file = system.file("extdata/masks/mask_era5_np_1deg_po_cor_noIO.txt",
+#'   package = "seafisheries"))
+#' mask <- read_seapodym_mask(grid)
+#' table(mask$value)
 #'
 #' @family seapodym formatting
 #' @export
@@ -115,6 +135,15 @@ read_seapodym_mask <- function(grid, mask_file = grid$mask_file) {
 #' @param lat_col,lon_col,res_col Column names.
 #'
 #' @return `df` without the records on land or outside the domain.
+#'
+#' @examples
+#' grid <- make_seapodym_grid(lat = c(-55, 65), lon = c(89, 289), res = 1,
+#'   mask_file = system.file("extdata/masks/mask_era5_np_1deg_po_cor_noIO.txt",
+#'   package = "seafisheries"))
+#' mask <- read_seapodym_mask(grid)
+#' # the second position is in Australia
+#' df <- data.frame(lat = c(-20.5, -25.5), lon = c(170.5, 135.5), res = 1, C = 1)
+#' apply_seapodym_mask(df, mask, grid)
 #'
 #' @family seapodym formatting
 #' @export
@@ -162,6 +191,11 @@ apply_seapodym_mask <- function(df, mask, grid, lat_col = "lat", lon_col = "lon"
 #'   model resolution, `grid$res`.
 #'
 #' @return `df` with the expanded regions.
+#'
+#' @examples
+#' grid <- make_seapodym_grid(lat = c(-59, 5), lon = c(130, 290), res = 2)
+#' df <- data.frame(lon_from = 171, lon_to = 172, lat_from = -20, lat_to = -19)
+#' expand_lf_regions(df, grid)
 #'
 #' @family seapodym formatting
 #' @export

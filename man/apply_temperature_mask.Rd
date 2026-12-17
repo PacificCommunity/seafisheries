@@ -55,6 +55,13 @@ decimal. The mask of the package (\code{extdata/masks/temp_mask.RDS}) has this
 format.}
 }
 }
+\examples{
+mask_file <- system.file("extdata/masks/temp_mask.RDS", package = "seafisheries")
+df <- data.frame(ymd = as.Date("2001-07-03"), latCent = c(-20.5, -50.5), lonCent = 190.5)
+apply_temperature_mask(df, mask_file, min_temp = 10, lat_col = "latCent",
+  lon_col = "lonCent", date_col = "ymd")
+
+}
 \seealso{
 Other cleaning steps:
 \code{\link[=apply_pacific_mask]{apply_pacific_mask()}},

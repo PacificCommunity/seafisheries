@@ -49,6 +49,19 @@ cell and month fishes like the logged one. Other cells: the fishery of the
 raised records of the cell (\code{raised_fishery}, typically the fishery with
 the most assigned raised effort).
 }
+\examples{
+raised <- data.frame(flag = "JP", latCent = c(-12.5, -17.5), lonCent = 172.5,
+  ymd = as.Date("2001-01-15"), E = c(100, 100), alb_w = c(10, 10))
+operational <- data.frame(flag = "JP", latCent = c(-12.5, -12.5), lonCent = 172.5,
+  ymd = as.Date("2001-01-15"), E = c(30, 10), alb_w = c(1, 4),
+  cluster = c(1, 2))
+
+delta <- reconcile_delta(raised, operational, vars = c("E", "alb_w"))$cells
+# fishery assigned to the raised records, used where there are no logbooks
+raised_fishery <- cbind(raised[, c("flag", "latCent", "lonCent", "ymd")], cluster = 3)
+split_delta(delta, operational, raised_fishery, vars = c("E", "alb_w"))
+
+}
 \seealso{
 Other delta:
 \code{\link[=reconcile_delta]{reconcile_delta()}}

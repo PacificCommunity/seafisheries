@@ -46,6 +46,21 @@ is the one with most effort, and \code{purity} its effort share: a stratum of
 purity 0.5 is half another fishery, and no single assignment can be right
 for it. This is the raised situation: missing variables and mixing.
 }
+\examples{
+mock <- mock_fisheries_data(processed = TRUE, years = 2005:2006)
+records <- assignment_vars(mock$records, "sp_hbf_latabs")
+# known fishery of each record: here, the simulated strategy
+truth <- merge(mock$set_ids, mock$truth, by = "set_uid")
+strategy <- truth$strategy[match(records$row_id, truth$row_id)]
+vars <- c("yft_fraction", "bet_fraction", "alb_fraction", "oth_fraction", "mean_hbf", "latAbs")
+complete <- !is.na(records$mean_hbf)
+fit <- fit_assignment(records[complete, ], strategy[complete], vars = vars, scenario = "sp_hbf_latabs")
+
+check <- check_strata_assignment(fit, records[complete, ], strategy[complete])
+check$accuracy
+check$by_purity
+
+}
 \seealso{
 Other fisheries assignment:
 \code{\link[=apply_clusters]{apply_clusters()}},

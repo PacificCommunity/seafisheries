@@ -39,6 +39,12 @@ Each monthly operational record (vessel x month x 1 deg cell) is built from
 captain and observer sets. Given the sets of each record and the fishery of
 each record, returns the fishery of each set.
 }
+\examples{
+set_ids <- data.frame(row_id = c(1, 1, 2), set_uid = c("cap_10", "obs_11", "cap_12"))
+records <- data.frame(row_id = 1:2, cluster = c(3, 5))
+set_fisheries(set_ids, records)
+
+}
 \seealso{
 Other fisheries assignment:
 \code{\link[=apply_clusters]{apply_clusters()}},

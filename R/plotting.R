@@ -273,6 +273,10 @@ plot_lf_density <- function(df) {
 #'
 #' @return A ggplot2 object.
 #'
+#' @examples
+#' df <- data.frame(hbf = c(rpois(500, 12), rpois(500, 27), 120, 150))
+#' plot_hbf_histogram(df, candidate_ceilings = 50)
+#'
 #' @family plotting utilities
 #' @export
 plot_hbf_histogram <- function(df, hbf_col = "hbf", xlim = NULL, binwidth = 1,

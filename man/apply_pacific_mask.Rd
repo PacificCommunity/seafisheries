@@ -22,6 +22,13 @@ Filters to \code{lat_range}/\code{lon_range} and semi-joins against \code{pmask_
 (expected to have columns \code{latCent}, \code{lonCent}) using whatever grid-center
 column names are supplied.
 }
+\examples{
+mask <- readRDS(system.file("extdata/masks/pmask_lookup.RDS", package = "seafisheries"))
+# the second position is in Australia
+df <- data.frame(latCent = c(-20.5, -25.5), lonCent = c(170.5, 135.5))
+apply_pacific_mask(df, "latCent", "lonCent", mask)
+
+}
 \seealso{
 Other cleaning steps:
 \code{\link[=apply_temperature_mask]{apply_temperature_mask()}},

@@ -10,3 +10,4 @@ data-raw/*
 .quarto
 vignettes/*.html
 vignettes/*_files
+workflows/mock/

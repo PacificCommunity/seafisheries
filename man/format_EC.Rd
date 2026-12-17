@@ -25,3 +25,12 @@ Writes a effort-catch data frame to a tab-delimited text file in the
 format expected by SEAPODYM, preceded by a header giving the number of
 fisheries and the record count per fishery.
 }
+\examples{
+ec <- data.frame(f = c(1, 1, 2), yr = 2001, mm = c(1, 2, 1), dd = 15, gr = "L",
+  lat = c(-20.5, -21.5, -10.5), lon = 170.5, res = 1,
+  E = c(20, 25, 22), C = c(1.2, 0.8, 0.3))
+file <- tempfile(fileext = ".txt")
+format_EC(ec, file, progress = FALSE)
+readLines(file)
+
+}
