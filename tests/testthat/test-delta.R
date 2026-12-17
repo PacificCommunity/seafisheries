@@ -80,3 +80,33 @@ test_that("split_delta() uses effort shares without logbook catch, and NA withou
 	expect_true(is.na(out$cluster[out$latCent == -17.5]))
 	expect_true(is.na(out$delta_source[out$latCent == -17.5]))
 })
+
+test_that("reconcile_delta() sets the rounding residue to 0", {
+	lat <- seq(-12.5, 7.5, 5)
+	x <- 0.1 + 0.2                               # 0.1 + 0.2 - 0.3 is not 0
+	expect_gt(x - 0.3, 0)
+	raised <- cells(lat = lat, E = rep(100, 5), C = c(x, x, x, x, 0.35))
+	opr    <- cells(lat = lat, E = rep(20, 5), C = rep(0.3, 5))
+	res <- reconcile_delta(raised, opr, vars = c("E", "C"))$cells
+	expect_equal(sum(res$C == 0), 4)
+	expect_equal(sum(reconcile_delta(raised, opr, vars = c("E", "C"), tol = 0)$cells$C == 0), 0)
+
+	# no exploding effort after the Hampel filter
+	ec <- data.frame(f = 1, yr = 2001, mm = 1, lat = res$latCent, lon = res$lonCent, E = res$E, C = res$C,
+					 CPUE = res$C / res$E)
+	out <- quietly(apply_hampel(ec, "CE", year_window = 1, radius_km = 5000, k = 7))
+	expect_equal(out$adjusted_E, out$E)
+})
+
+test_that("reconcile_delta() sets the residue of a flag-year total to 0", {
+	# the logbooks exceed the raised data in one cell by what they miss in the others
+	raised <- cells(lat = c(-12.5, -17.5, -22.5), E = c(100, 100, 100), C = c(0.4, 0.5, 0.1))
+	opr    <- cells(lat = c(-12.5, -17.5, -22.5), E = c(10, 10, 10), C = c(0.3, 0.3, 0.4))
+	expect_true(all(reconcile_delta(raised, opr, vars = c("E", "C"))$cells$C == 0))
+})
+
+test_that("reconcile_delta() keeps small real catches", {
+	res <- reconcile_delta(cells(E = c(100, 100), C = c(1e-4, 10.001)), cells(E = c(10, 10), C = c(0, 10)),
+						   vars = c("E", "C"))$cells
+	expect_equal(sort(res$C), c(1e-4, 1e-3))
+})

@@ -40,6 +40,10 @@
 #' @param effort_col Character; effort column (in `vars`).
 #' @param thr_E Numeric; minimum delta effort of a `"delta"` cell.
 #' @param date_col Character; date column (in `key`).
+#' @param tol Numeric; raised - operational differences smaller than `tol` times
+#'   the values compared are rounding residue, and set to 0. Left as tiny positive
+#'   catches, they would count as real catch rates in [apply_hampel()].
+#'   Default 1e-9.
 #'
 #' @return A list: `cells` (one row per cell: `key`, the reconciled `vars`,
 #'   `type`, `E_raised`, `E_operational` and `coverage` = operational /
@@ -61,7 +65,7 @@
 #' @export
 reconcile_delta <- function(raised, operational, key = c("flag", "latCent", "lonCent", "ymd"),
 							vars, group = c("flag", "year"), effort_col = "E", thr_E = 1,
-							date_col = "ymd") {
+							date_col = "ymd", tol = 1e-9) {
 	.check_cols_exist(raised, c(key, vars), "reconcile_delta (raised)")
 	.check_cols_exist(operational, c(key, vars), "reconcile_delta (operational)")
 	if (!effort_col %in% vars) stop("effort_col must be one of vars")
@@ -78,8 +82,11 @@ reconcile_delta <- function(raised, operational, key = c("flag", "latCent", "lon
 	groups <- list()
 	for (v in vars) {
 		r <- m[[paste0(v, "_rai")]]; o <- m[[paste0(v, "_opr")]]
+		# differences that are only rounding residue are set to 0
 		d <- r - o
+		d[abs(d) < tol * pmax(abs(r), abs(o))] <- 0
 		D <- tapply(d, g, sum)
+		D[abs(D) < tol * tapply(pmax(abs(r), abs(o)), g, sum)] <- 0
 		P <- tapply(pmax(d, 0), g, sum)
 		s <- ifelse(D > 0 & P > 0, D / P, 0)
 		cells[[v]] <- as.vector(pmax(d, 0) * s[g])   # as.vector: s[g] is a 1D array

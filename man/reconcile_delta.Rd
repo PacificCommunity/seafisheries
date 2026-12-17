@@ -12,7 +12,8 @@ reconcile_delta(
   group = c("flag", "year"),
   effort_col = "E",
   thr_E = 1,
-  date_col = "ymd"
+  date_col = "ymd",
+  tol = 1e-09
 )
 }
 \arguments{
@@ -31,6 +32,11 @@ is built from \code{date_col} if absent.}
 \item{thr_E}{Numeric; minimum delta effort of a \code{"delta"} cell.}
 
 \item{date_col}{Character; date column (in \code{key}).}
+
+\item{tol}{Numeric; raised - operational differences smaller than \code{tol} times
+the values compared are rounding residue, and set to 0. Left as tiny positive
+catches, they would count as real catch rates in \code{\link[=apply_hampel]{apply_hampel()}}.
+Default 1e-9.}
 }
 \value{
 A list: \code{cells} (one row per cell: \code{key}, the reconciled \code{vars},
