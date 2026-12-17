@@ -1,0 +1,253 @@
+---
+title: "Defining longline fisheries"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Defining longline fisheries}
+  %\VignetteEncoding{UTF-8}
+  %\VignetteEngine{knitr::rmarkdown}
+---
+
+```{r knit_options, include = FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.width = 7, fig.height = 4,
+					  message = FALSE, warning = FALSE)
+```
+
+The longline fisheries are the clusters of a longlineTypology run. This vignette
+shows how every record gets a fishery, how to check it, and how the catch missing
+from the logbooks is added. It follows `workflows/alb/LL_fisheries.qmd`.
+
+```{r data}
+library(seafisheries)
+library(dplyr)
+
+source(system.file("extdata/config_mock.R", package = "seafisheries"))
+mock <- mock_fisheries_data(processed = TRUE)
+records <- mock$records   # operational records: vessel, month, 1 degree cell
+raised  <- mock$raised    # raised records: flag, month, 5 degree cell
+```
+
+These tables are the result of `vignette("cleaning")`.
+
+# Clusters
+
+```{r clustering}
+clusters <- longlineTypology::runClustering(records, "sp_hbf_latabs", species = "alb", n_pc = 3,
+											sample_no = 300, kmeans_set = 10, max_k = 8, B = 10,
+											verbose = FALSE)
+clusters$freq_df
+```
+
+The scenario `sp_hbf_latabs` uses the species composition of the catch, the hooks
+between floats (HBF) and the absolute latitude. The settings are sized for the
+mock data. The choice of the number of clusters is explained in
+`vignette("longlineTypology", package = "longlineTypology")`. Four clusters are
+kept here, one for each simulated strategy.
+
+In a workflow the clustering is run once, and its result is saved as
+`cluster_diagnostics.RDS`. The functions below accept the object or the path to
+this file.
+
+# Assigning the records
+
+```{r assign}
+fisheries <- assign_fisheries(records, clusters, k = k_opr)
+head(fisheries, 3)
+table(fishery = fisheries$cluster, source = fisheries$source)
+```
+
+Records with every variable of the clustering get the nearest cluster centre, as
+in the clustering itself (`"kmeans"`). Records without a valid HBF are assigned
+from the variables they have (`"assigned"`), with a probability in `prob`. No HBF
+value is imputed.
+
+As the mock data are simulated, the fisheries can be compared with the strategy
+behind each record:
+
+```{r truth}
+truth <- mock$set_ids |>
+	left_join(mock$truth, by = "set_uid") |>
+	distinct(row_id, .keep_all = TRUE)
+table(fishery = fisheries$cluster, strategy = truth$strategy[match(fisheries$row_id, truth$row_id)])
+```
+
+`merge` groups clusters into one fishery. The numbers are those of the saved
+clusters, and the fisheries are renumbered without gaps:
+
+```{r merge}
+merged <- assign_fisheries(records, clusters, k = k_opr, merge = list("1" = c(1, 2)))
+attr(merged, "label_map")
+```
+
+# The same, step by step
+
+`assign_fisheries()` combines four functions, which the albacore workflow calls
+separately.
+
+`assignment_vars()` computes the variables of the scenario from the catch and the
+position. They have to be computed in the same way as for the clustering.
+
+```{r vars}
+records <- assignment_vars(records, clusters$scenario)
+clusters$pca_select
+```
+
+`apply_clusters()` gives the nearest cluster to the complete records. The input
+check compares the variables with the data of the clustering. Once scaled they
+should have a mean near 0 and a standard deviation near 1. If not, they were
+probably computed in another way, and a warning says so.
+
+```{r apply_clusters}
+cl <- apply_clusters(records, clusters, k = k_opr)
+attr(cl, "input_check")
+```
+
+`fit_assignment()` learns the centre and the spread of each fishery from the
+complete records, and `assign_records()` assigns the others:
+
+```{r fit}
+complete <- !is.na(cl)
+fit <- fit_assignment(records[complete, ], cl[complete], vars = clusters$pca_select,
+					  scenario = clusters$scenario)
+fit
+assigned <- assign_records(fit, records[!complete, ])
+head(assigned, 3)
+```
+
+When the variables present cannot separate two fisheries, the prior decides. With
+the prior `"tiered"`, each fishery is weighted by its share of the complete
+records of the same flag and year. With fewer than `prior_min_n` of them, the
+share over all the years of the flag is used, then the share over all flags.
+`prior_tier` gives the one used.
+
+# Checking the assignment
+
+The complete records have a known fishery. `check_assignment()` hides a variable,
+assigns them again and compares:
+
+```{r check_records}
+check <- check_assignment(fit, records[complete, ], cl[complete], hide = "mean_hbf",
+						  weight_col = "E")
+round(check$accuracy, 3)
+check$by_cluster
+```
+
+`accuracy` is the share of the effort given to the right fishery. `recall` is the
+same for each fishery. In `confusion`, the known fisheries are in rows and the
+assigned ones in columns: here the mistakes are between the two albacore
+fisheries, which differ mostly by their HBF.
+
+```{r confusion}
+check$confusion
+```
+
+Compare with the result without a prior, to see how much it depends on the flag
+and the year rather than on the record itself:
+
+```{r check_prior}
+check_assignment(fit, records[complete, ], cl[complete], hide = "mean_hbf", weight_col = "E",
+				 prior = "equal")$accuracy
+```
+
+Raised records have no HBF and mix the vessels of a flag.
+`check_strata_assignment()` sums the complete records per flag, month and 5 degree
+cell to reproduce it:
+
+```{r check_strata}
+check5 <- check_strata_assignment(fit, records[complete, ], cl[complete])
+round(check5$accuracy, 3)
+knitr::kable(check5$by_purity, digits = 3)
+```
+
+The purity is the share of the effort of the main fishery of the cell. When two
+fisheries share a cell, one fishery cannot be right for all of it.
+
+These figures describe the mock data, whose strategies are well separated. Expect
+lower ones on real data.
+
+# Raised data
+
+```{r assign_raised}
+raised <- assignment_vars(raised, clusters$scenario, lat_col = "latCent")
+raised$cluster <- assign_records(fit, raised)$cluster
+table(raised$cluster)
+```
+
+## Delta
+
+The raised data contain the logbooks. To avoid counting them twice, only the
+difference, or delta, is added. The operational records are first summed to the
+resolution of the raised data:
+
+```{r operational5}
+vars <- c("E", "yft_n", "skj_n", "bet_n", "alb_n", "oth_n", "alb_w")
+key  <- c("flag", "latCent", "lonCent", "ymd")
+
+operational5 <- records |>
+	mutate(cluster = fisheries$cluster, latCent = roundTo2.5(latitude),
+		   lonCent = roundTo2.5(longitude)) |>
+	group_by(across(all_of(c(key, "cluster")))) |>
+	summarise(across(all_of(vars), sum), .groups = "drop")
+```
+
+```{r reconcile}
+delta <- reconcile_delta(raised, operational5, key = key, vars = vars,
+						 group = assign_delta_group, thr_E = thr_E)
+table(delta$cells$type)
+```
+
+In some cells the logbooks exceed the raised data. Setting these negative
+differences to 0 would add catch to the total. `reconcile_delta()` subtracts them
+from the other cells of the same flag and year, so that operational + delta =
+raised for each flag and year. Cells of type `"dummy"` have catch but too little
+effort for a catch rate.
+
+When the logbooks exceed the raised data for a whole flag and year, there is no
+delta and the excess is reported. One case is planted in the mock data:
+
+```{r overshoot}
+delta$groups |>
+	filter(variable %in% c("E", "alb_w"), overshoot > 0) |>
+	select(flag, year, variable, raised, operational, overshoot) |>
+	knitr::kable(digits = 1)
+```
+
+## Fishery of the delta
+
+`split_delta()` shares the delta of a cell between the fisheries of its logbooks
+(`"logbook_mix"`). When the logbooks cover less than `coverage_threshold` of the
+raised effort, the delta takes the fishery assigned to the raised record
+(`"raised_assignment"`).
+
+```{r split}
+delta_f <- split_delta(filter(delta$cells, type == "delta"), operational5,
+					   raised_fishery = raised[, c(key, "cluster")], key = key, vars = vars,
+					   coverage_threshold = assign_delta_coverage)
+delta_f |>
+	group_by(delta_source) |>
+	summarise(rows = n(), effort = sum(E), albacore = sum(alb_w))
+```
+
+The total is checked against the raised data:
+
+```{r totals}
+excess <- sum(delta$groups$overshoot[delta$groups$variable == "alb_w"])
+dummy  <- sum(delta$cells$alb_w[delta$cells$type == "dummy"])
+c(raised = sum(raised$alb_w),
+  outputs = sum(records$alb_w) + sum(delta_f$alb_w) + dummy - excess)
+```
+
+In the albacore workflow the delta makes separate fisheries, numbered after the
+operational ones.
+
+# Fishery of each set
+
+A monthly record is the sum of several sets. `set_fisheries()` gives the fishery
+of the record to its captain and observer sets:
+
+```{r sets}
+sets <- set_fisheries(mock$set_ids, fisheries)
+head(sets[, c("type", "set_id", "cluster", "source")], 3)
+```
+
+The length samples of the observers have the same set identifier. This is how they
+get a fishery in `vignette("seapodym")`.

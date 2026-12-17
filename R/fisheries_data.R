@@ -778,11 +778,23 @@ apply_pacific_mask <- function(df, lat_col, lon_col, pmask_lookup) {
 #' NA) are kept and their count is reported. The mask is dated on the 15th of
 #' each month, so record dates are collapsed to the 15th before matching.
 #'
+#' The mask file has one of two formats:
+#' \describe{
+#'   \item{table}{a data frame with columns `ymd`, `latCent`, `lonCent` and
+#'     `temperature` (degrees C).}
+#'   \item{compact}{a list with `ymd`, `lat`, `lon` (cell centres) and
+#'     `temperature_x10`, an integer array of dimensions date x latitude x
+#'     longitude: the temperature in tenths of a degree, rounded down. Rounding
+#'     down keeps the comparison with `min_temp` exact when it has at most one
+#'     decimal. The mask of the package (`extdata/masks/temp_mask.RDS`) has this
+#'     format.}
+#' }
+#'
 #' @param df A dataframe, already containing rounded grid-center coordinates.
-#' @param mask_file Character; path to the temperature mask RDS, with columns
-#'   `ymd`, `latCent`, `lonCent`, `temperature`.
+#' @param mask_file Character; path to the temperature mask RDS, in one of the
+#'   formats described in Details.
 #' @param min_temp Numeric; minimum temperature (degrees C) to keep a record.
-#'   Default 10.
+#'   Default 10. With a compact mask, at most one decimal.
 #' @param lat_col,lon_col Character; names of the grid-center lat/lon columns
 #'   in `df`.
 #' @param date_col Character; name of the date column in `df`.
@@ -799,31 +811,45 @@ apply_temperature_mask <- function(df, mask_file, min_temp = 10,
 								   return_removed = FALSE) {
 	.check_cols_exist(df, c(lat_col, lon_col, date_col), "apply_temperature_mask")
 	n0 <- nrow(df)
-	temp_mask <- readRDS(mask_file)
+	mask <- readRDS(mask_file)
+	month <- as.Date(format(df[[date_col]], "%Y-%m-15"))
 
-	df$.ymd_mm <- as.Date(format(df[[date_col]], "%Y-%m-15"))
-	join_by <- stats::setNames(c("latCent", "lonCent", "ymd"),
-							   c(lat_col, lon_col, ".ymd_mm"))
+	if (is.data.frame(mask)) {
+		keys <- data.frame(.row = seq_len(n0), ymd = month, latCent = df[[lat_col]], lonCent = df[[lon_col]])
+		hit <- dplyr::inner_join(keys, mask[, c("ymd", "latCent", "lonCent", "temperature")],
+								 by = c("ymd", "latCent", "lonCent"), relationship = "many-to-many")
+		covered <- keys$.row %in% hit$.row
+		cold <- keys$.row %in% hit$.row[which(hit$temperature < min_temp)]
+	} else {
+		missing <- setdiff(c("ymd", "lat", "lon", "temperature_x10"), names(mask))
+		if (length(missing))
+			stop("apply_temperature_mask: not a temperature mask, missing: ", paste(missing, collapse = ", "), call. = FALSE)
+		if (abs(min_temp * 10 - round(min_temp * 10)) > 1e-8)
+			stop("apply_temperature_mask: min_temp can have one decimal at most with this mask", call. = FALSE)
+		i <- cbind(match(month, mask$ymd), match(df[[lat_col]], mask$lat), match(df[[lon_col]], mask$lon))
+		covered <- stats::complete.cases(i)
+		cold <- rep(NA, n0)
+		cold[covered] <- mask$temperature_x10[i[covered, , drop = FALSE]] < round(min_temp * 10)
+	}
+	# no temperature: kept, not cold
+	cold <- cold %in% TRUE
 
 	# untested records are kept, but counted so the coverage gap stays visible
-	n_untested <- nrow(dplyr::anti_join(df, temp_mask, by = join_by))
+	n_untested <- sum(!covered)
 	if (n_untested > 0) {
 		cat(n_untested, "entries outside temperature mask coverage (",
-			as.character(min(temp_mask$ymd)), "to", as.character(max(temp_mask$ymd)),
+			as.character(min(mask$ymd)), "to", as.character(max(mask$ymd)),
 			") kept untested (", round(n_untested / n0 * 100, 2), "% of data)\n")
 	}
 
-	# which() so NA temperatures in the mask count as untested, not cold
-	cold_cells <- temp_mask[which(temp_mask$temperature < min_temp),
-							c("ymd", "latCent", "lonCent")]
-	df_out <- dplyr::anti_join(df, cold_cells, by = join_by)
+	df_out <- df[!cold, , drop = FALSE]
+	rownames(df_out) <- NULL
 	report_removal(n0 - nrow(df_out), n0,
 				   paste0("below ", min_temp, " C in temperature mask"))
 
-	df_out$.ymd_mm <- NULL
 	if (return_removed) {
-		df_removed <- dplyr::semi_join(df, cold_cells, by = join_by)
-		df_removed$.ymd_mm <- NULL
+		df_removed <- df[cold, , drop = FALSE]
+		rownames(df_removed) <- NULL
 		return(list(data = df_out, removed = df_removed))
 	}
 	df_out
@@ -957,8 +983,7 @@ trim_vesselname <- function(df, vesselname_col) {
 #'
 #' Runs [remove_invalid()], an optional gear-specific step,
 #' [remove_dummy_fisheries()], [remove_zero_fisheries()],
-#' [remove_outliers_sd()], an optional vessel-name trim,
-#' [remove_duplicates()], and [apply_pacific_mask()] in sequence. Each step
+#' an optional vessel-name trim, [remove_duplicates()], and [apply_pacific_mask()] in sequence. Each step
 #' prints its own removal report as it runs.
 #'
 #' Assumes `df` has already been renamed to standard column names, had
@@ -990,7 +1015,6 @@ trim_vesselname <- function(df, vesselname_col) {
 #' @param effort_col Character; name of the effort column.
 #' @param lat_col,lon_col Character; names of the grid-center lat/lon columns.
 #' @param pmask_lookup A lookup dataframe with columns `latCent`, `lonCent`.
-#' @param effort_sd_n Numeric; SD cutoff for effort outlier removal. Default 3.
 #' @param gear Character or NULL; "L" for longline, "S" for purse seine, or
 #'   NULL (default) to skip the gear-specific step entirely.
 #' @param hbf_col Character; HBF column name, used when `gear = "L"`.
@@ -1012,7 +1036,7 @@ trim_vesselname <- function(df, vesselname_col) {
 #' @family cleaning steps
 #' @export
 process_catch_data <- function(df, required_cols, catch_cols, effort_col,
-							   lat_col, lon_col, pmask_lookup, effort_sd_n = 3,
+							   lat_col, lon_col, pmask_lookup,
 							   gear = NULL,
 							   hbf_col = "hbf", hbf_threshold = 50,
 							   school_col = "school",
@@ -1036,7 +1060,6 @@ process_catch_data <- function(df, required_cols, catch_cols, effort_col,
 	dummy_fisheries <- dummy_res$dummy
 
 	df <- remove_zero_fisheries(df, catch_cols, effort_col)
-	# df <- remove_outliers_sd(df, effort_col, effort_sd_n)
 
 	if (!is.null(vesselname_col)) {
 		df <- trim_vesselname(df, vesselname_col)
@@ -1426,37 +1449,57 @@ school_type_lookup <- data.frame(
 	stringsAsFactors = FALSE
 )
 
-#' Standardize length measurement codes to Upper Jaw to Caudal Fork (UF)
+#' Convert length measurements to Upper Jaw to Caudal Fork (UF)
 #'
-#' Converts SD/US and PS-coded lengths to UF using the allometric conversions
-#' from the "Project 90 update" (US treated as equivalent to SD). UF values
-#' are left unchanged. Codes outside c("UF","SD","US","PS") are left as-is --
-#' run `infer_len_code_from_trip()` first to recover some of those from trip
-#' context, and `filter_valid_categories()` afterwards to drop what's left.
+#' Converts lengths measured in another way to UF, with the allometric
+#' conversion `UF = a * len^b`, rounded to the nearest cm. The coefficients
+#' depend on the species. The default ones are those of **yellowfin**
+#' (Macdonald et al. 2020, WCPFC-SC16-ST-IP-06, Table A2): give `conv` for any
+#' other species.
+#'
+#' Codes that are not in `conv` are left as they are. Run
+#' [infer_len_code_from_trip()] before to recover missing codes, and
+#' [filter_valid_categories()] after to remove the lengths that are still not UF.
 #'
 #' @param df A dataframe.
 #' @param len_col Character; name of the length column. Default "len".
 #' @param code_col Character; name of the length-code column. Default "len_code".
+#' @param conv Named list of coefficients, one element per code to convert, each
+#'   a vector `c(a = , b = )`. Default: yellowfin, for the codes SD, US (same as
+#'   SD) and PS. An empty list converts nothing.
 #'
-#' @return `df` with `len_col` converted to UF-equivalent lengths and
-#'   `code_col` set to "UF" for rows that were converted.
+#' @return `df` with the converted lengths in `len_col`, and "UF" in `code_col`
+#'   for these rows.
+#'
+#' @examples
+#' df <- data.frame(len = c(100, 80, 60), len_code = c("UF", "SD", "XX"))
+#' standardize_length_code(df)
+#'
+#' # other coefficients (made up)
+#' standardize_length_code(df, conv = list(SD = c(a = 1.2, b = 1)))
 #'
 #' @family cleaning steps
 #' @export
-standardize_length_code <- function(df, len_col = "len", code_col = "len_code") {
+standardize_length_code <- function(df, len_col = "len", code_col = "len_code",
+									conv = list(SD = c(a = 3.951, b = 0.8369),
+												US = c(a = 3.951, b = 0.8369),
+												PS = c(a = 11.385, b = 0.6619))) {
 	.check_cols_exist(df, c(len_col, code_col), "standardize_length_code")
+	ok <- vapply(conv, function(x) all(c("a", "b") %in% names(x)), logical(1))
+	if (length(conv) && (is.null(names(conv)) || any(names(conv) == "") || !all(ok)))
+		stop("standardize_length_code: conv must be a named list of c(a = , b = )", call. = FALSE)
 
-	sd_us <- df[[code_col]] %in% c("SD", "US")
-	ps <- df[[code_col]] %in% "PS"
-
-	df[[len_col]][sd_us] <- customRound(3.951 * as.numeric(df[[len_col]][sd_us])^0.8369)
-	df[[len_col]][ps] <- customRound(11.385 * as.numeric(df[[len_col]][ps])^0.6619)
-	df[[code_col]][sd_us | ps] <- "UF"
-
-	n_conv <- sum(sd_us) + sum(ps)
-	if (n_conv > 0) {
-		cat(n_conv, " lengths converted to UF (", sum(sd_us), " SD/US, ", sum(ps), " PS): ",
-			round(n_conv / nrow(df) * 100, 2), "% of data\n", sep = "")
+	n_conv <- integer(0)
+	for (code in names(conv)) {
+		i <- which(df[[code_col]] == code)
+		df[[len_col]][i] <- customRound(conv[[code]][["a"]] * as.numeric(df[[len_col]][i])^conv[[code]][["b"]])
+		df[[code_col]][i] <- "UF"
+		n_conv[code] <- length(i)
+	}
+	if (sum(n_conv) > 0) {
+		cat(sum(n_conv), " lengths converted to UF (",
+			paste(names(n_conv), n_conv, sep = ": ", collapse = ", "), "): ",
+			round(sum(n_conv) / nrow(df) * 100, 2), "% of data\n", sep = "")
 	}
 	df
 }
@@ -1565,13 +1608,18 @@ calculate_distance <- function(lat1, lon1, lat2, lon2) {
 #'   (standard constant for consistency with a normal distribution).
 #' @param what Character; name of the column in `df` to test for outliers.
 #'   Default "mean_len".
+#' @param min_points Integer; minimum number of observations in the window,
+#'   including the one tested. With fewer, the observation is not tested and is
+#'   kept. With few observations the MAD can be very small by chance, and normal
+#'   values flagged. Default 3.
 #'
 #' @return `df` with `outlier` (logical), `n_points` (reference points
 #'   found), and `mad` (scaled MAD used) columns added.
 #'
 #' @family hampel filter
 #' @export
-hampel_LF_batch <- function(df, month_window, k, mad_scale = 1.4826, what = "mean_len") {
+hampel_LF_batch <- function(df, month_window, k, mad_scale = 1.4826, what = "mean_len",
+							min_points = 3) {
 	.check_cols_exist(df, c("region", "date", what), "hampel_LF_batch")
 
 	value_vec <- df[[what]]
@@ -1594,7 +1642,7 @@ hampel_LF_batch <- function(df, month_window, k, mad_scale = 1.4826, what = "mea
 
 			np <- length(within_vals)
 			n_points[qi] <- np
-			if (np >= 3) {
+			if (np >= min_points) {
 				med <- median(within_vals, na.rm = TRUE)
 				mad_value <- mad_scale * median(abs(within_vals - med), na.rm = TRUE)
 				mad_out[qi] <- mad_value
@@ -1713,6 +1761,9 @@ hampel_CE_batch <- function(df, year_window, radius_km, k, mad_scale = 1.4826) {
 #'   threshold, both types.
 #' @param mad_scale Numeric; MAD-to-SD scaling constant. Default 1.4826
 #'   (standard constant for consistency with a normal distribution).
+#' @param min_points Integer; LF only, minimum number of samples of the region
+#'   in the window, including the one tested. Samples with fewer are kept.
+#'   Default 3.
 #'
 #' @return A dataframe: for "CE", `df` with `newvalue`, `n_points`, `mad`,
 #'   `adjusted_E`, `is_adjusted` columns added (no rows removed). For "LF",
@@ -1722,7 +1773,7 @@ hampel_CE_batch <- function(df, year_window, radius_km, k, mad_scale = 1.4826) {
 #' @family hampel filter
 #' @export
 apply_hampel <- function(df, type, year_window = NULL, radius_km = NULL,
-						 month_window = NULL, k, mad_scale = 1.4826) {
+						 month_window = NULL, k, mad_scale = 1.4826, min_points = 3) {
 
 	type <- match.arg(type, c("CE", "LF"))
 
@@ -1797,7 +1848,8 @@ apply_hampel <- function(df, type, year_window = NULL, radius_km = NULL,
 
 			outlier_hampel_LF <- hampel_LF_batch(
 				ref_data,
-				month_window = month_window, k = k, mad_scale = mad_scale, what = "mean_len"
+				month_window = month_window, k = k, mad_scale = mad_scale, what = "mean_len",
+				min_points = min_points
 			) %>%
 				rename_with(~ gsub("hampel_results-", "", .x))
 

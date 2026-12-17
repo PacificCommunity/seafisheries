@@ -36,6 +36,17 @@ remotes::install_github("PacificCommunity/seafisheries")
 The PDF reports need `rmarkdown` and a LaTeX installation. Downloading the raw
 data needs `DBI`, `odbc` and access to the SPC SQL Server database.
 
+## Vignettes
+
+They run on simulated data (`mock_fisheries_data()`), without access to the SPC
+database. Install the package with `build_vignettes = TRUE` to read them in R.
+
+- `vignette("seafisheries")`: from raw data to a SEAPODYM file, how the albacore
+  workflow is organised and how to write one for another species.
+- `vignette("cleaning")`: the cleaning steps, for effort and catch and for lengths.
+- `vignette("fisheries")`: the longline fisheries and the raised data.
+- `vignette("seapodym")`: outlier filter, model grid and SEAPODYM files.
+
 ## Example: albacore workflow
 
 The albacore workflow is in `workflows/alb/`, with its parameters in

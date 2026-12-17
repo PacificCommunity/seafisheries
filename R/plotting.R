@@ -1,4 +1,5 @@
 #' @import ggplot2
+#' @importFrom maps map
 NULL
 
 #' Custom ggplot2 theme for fisheries maps and plots
@@ -173,10 +174,17 @@ coord_labels <- function() {
 #'   before plotting. Default NULL (no capping).
 #' @param tile_width Numeric. Tile width in degrees. Default 1.
 #' @param tile_height Numeric. Tile height in degrees. Default 1.
+#' @param title Character or NULL. Title of the plot. Default NULL (no title).
 #'
 #' @details
-#' Requires the global objects `lon_range` and `lat_range` to be defined in
-#' the environment (used to set `coord_fixed()` limits).
+#' `fill_col` is summed per cell (and per facet). The limits of the map are the
+#' package constants [lon_range] and [lat_range].
+#'
+#' @return A ggplot2 object.
+#'
+#' @examples
+#' df <- data.frame(latCent = c(-20.5, -10.5), lonCent = c(170.5, 180.5), C = c(5, 10))
+#' plot_fisheries_map(df, fill_col = "C", tile_width = 5, tile_height = 5)
 #' @export
 plot_fisheries_map <- function(df, fill_col, lat_col = "latCent", lon_col = "lonCent",
 							   facet_col = NULL, fill_label = fill_col,
@@ -184,7 +192,7 @@ plot_fisheries_map <- function(df, fill_col, lat_col = "latCent", lon_col = "lon
 							   tile_width = 1, tile_height = 1, title=NULL) {
 
   df <- df %>%
-    group_by(.data[[lat_col]], .data[[lon_col]]) %>%
+    group_by(across(all_of(c(lat_col, lon_col, facet_col)))) %>%
     summarize(!!fill_col := sum(.data[[fill_col]], na.rm = TRUE), .groups = "drop")
 
 	if (filter_positive) {

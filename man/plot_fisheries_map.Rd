@@ -40,6 +40,11 @@ before plotting. Default NULL (no capping).}
 \item{tile_width}{Numeric. Tile width in degrees. Default 1.}
 
 \item{tile_height}{Numeric. Tile height in degrees. Default 1.}
+
+\item{title}{Character or NULL. Title of the plot. Default NULL (no title).}
+}
+\value{
+A ggplot2 object.
 }
 \description{
 Wraps map_bg(), coord_labels(), coord_fixed(), scale_fill_viridis_c(), and
@@ -51,6 +56,10 @@ isn't uniform -- cell size varies by ASTRAT (2.5 to 10 degrees) -- so a
 single tile_width/tile_height is only an approximation there. Facet by
 ASTRAT if you need visually accurate cell sizes for LF.
 
-Requires the global objects \code{lon_range} and \code{lat_range} to be defined in
-the environment (used to set \code{coord_fixed()} limits).
+\code{fill_col} is summed per cell (and per facet). The limits of the map are the
+package constants \link{lon_range} and \link{lat_range}.
+}
+\examples{
+df <- data.frame(latCent = c(-20.5, -10.5), lonCent = c(170.5, 180.5), C = c(5, 10))
+plot_fisheries_map(df, fill_col = "C", tile_width = 5, tile_height = 5)
 }

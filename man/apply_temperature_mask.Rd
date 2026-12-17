@@ -17,11 +17,11 @@ apply_temperature_mask(
 \arguments{
 \item{df}{A dataframe, already containing rounded grid-center coordinates.}
 
-\item{mask_file}{Character; path to the temperature mask RDS, with columns
-\code{ymd}, \code{latCent}, \code{lonCent}, \code{temperature}.}
+\item{mask_file}{Character; path to the temperature mask RDS, in one of the
+formats described in Details.}
 
 \item{min_temp}{Numeric; minimum temperature (degrees C) to keep a record.
-Default 10.}
+Default 10. With a compact mask, at most one decimal.}
 
 \item{lat_col, lon_col}{Character; names of the grid-center lat/lon columns
 in \code{df}.}
@@ -41,6 +41,19 @@ only records whose cell/month has a temperature below \code{min_temp}. Records
 with no temperature in the mask (outside the mask domain or time span, or
 NA) are kept and their count is reported. The mask is dated on the 15th of
 each month, so record dates are collapsed to the 15th before matching.
+}
+\details{
+The mask file has one of two formats:
+\describe{
+\item{table}{a data frame with columns \code{ymd}, \code{latCent}, \code{lonCent} and
+\code{temperature} (degrees C).}
+\item{compact}{a list with \code{ymd}, \code{lat}, \code{lon} (cell centres) and
+\code{temperature_x10}, an integer array of dimensions date x latitude x
+longitude: the temperature in tenths of a degree, rounded down. Rounding
+down keeps the comparison with \code{min_temp} exact when it has at most one
+decimal. The mask of the package (\code{extdata/masks/temp_mask.RDS}) has this
+format.}
+}
 }
 \seealso{
 Other cleaning steps:

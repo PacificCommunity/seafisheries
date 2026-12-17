@@ -1,0 +1,499 @@
+---
+title: "Cleaning effort and catch, and length data"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Cleaning effort and catch, and length data}
+  %\VignetteEncoding{UTF-8}
+  %\VignetteEngine{knitr::rmarkdown}
+---
+
+```{r knit_options, include = FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.width = 7, fig.height = 4,
+					  message = FALSE, warning = FALSE)
+```
+
+This vignette shows the cleaning functions one at a time, in the order of
+`workflows/alb/longline.qmd`, then the functions that run them together. The
+functions print the number of records they remove or change, so that nothing
+disappears silently.
+
+```{r setup}
+library(seafisheries)
+library(dplyr)
+library(lubridate)
+library(ggplot2)
+
+mock <- mock_fisheries_data()
+planted <- attr(mock, "planted")
+
+# parameters of the mock data: thresholds, domain, plausible lengths
+source(system.file("extdata/config_mock.R", package = "seafisheries"))
+n_cols <- paste0(species_all, "_n")
+w_cols <- paste0(species_all, "_w")
+```
+
+# Logbooks
+
+## Names, units and missing catch
+
+In the raw tables `<species>_nrec` is the number of catch rows of the species in
+the set. With no row the species was not caught: its catch is 0. With a row but
+no weight, the weight is unknown and stays missing.
+
+```{r tidy}
+tidy_catch <- function(df, unit, to_tons) {
+	for (s in species_all) {
+		not_caught <- df[[paste0(s, "_nrec")]] == 0
+		w <- df[[paste0(s, "_", unit)]] * to_tons
+		w[not_caught] <- 0
+		df[[paste0(s, "_w")]] <- w
+		df[[paste0(s, "_n")]] <- coalesce(df[[paste0(s, "_n")]], 0)
+	}
+	df
+}
+
+captain <- mock$EC_LL_captain |>
+	filter(activity_id == 1) |>
+	tidy_catch("kg", 1 / 1000) |>
+	transmute(set_uid = paste0("cap_", log_set_id), flag = flag_id, vesselname, ymd = logdate,
+			  latitude = latd, longitude = lond, E = hooks_n / 100, hbf = hk_bt_flt_n,
+			  across(all_of(c(n_cols, w_cols))))
+
+observer <- mock$EC_LL_obs |>
+	tidy_catch("kg", 1 / 1000) |>
+	transmute(set_uid = paste0("obs_", l_set_id), flag = vessel_flag_id, vesselname = vessel_name,
+			  ymd = set_date, latitude = set_start_lat, longitude = set_start_lon,
+			  E = hook_set / 100, hbf = hk_bt_flt, across(all_of(c(n_cols, w_cols))))
+```
+
+The sections below clean the captain logbooks. The errors planted in them are:
+
+```{r planted}
+knitr::kable(planted[planted$table == "EC_LL_captain", -1], row.names = FALSE)
+```
+
+## Coordinates
+
+Positions can be in decimal degrees, or in degrees and minutes with a cardinal
+letter. `convert_coordinate()` reads both, and returns longitudes from 0 to 360:
+
+```{r convert_one}
+convert_coordinate("1030.500S")
+convert_coordinate("17025W", cardinal = "longitude")
+convert_coordinate("-12.5")
+```
+
+`convert_coordinates_df()` converts the two columns of a table. With
+`report = TRUE` it also lists the positions it could not read, which become `NA`:
+
+```{r convert_df}
+captain <- convert_coordinates_df(captain)
+res <- convert_coordinates_df(observer, report = TRUE)
+observer <- res$data
+knitr::kable(res$summary)
+```
+
+`roundTo.5()` gives the centre of the 1 degree cell of a position and
+`roundTo2.5()` that of the 5 degree cell:
+
+```{r cells}
+c(roundTo.5(-12.3), roundTo2.5(-12.3))
+captain  <- mutate(captain, latCent = roundTo.5(latitude), lonCent = roundTo.5(longitude))
+observer <- mutate(observer, latCent = roundTo.5(latitude), lonCent = roundTo.5(longitude))
+```
+
+## Invalid, empty and dummy records
+
+`remove_invalid()` removes the records with a missing or infinite value in the
+columns given, and reports the missing values of the other columns:
+
+```{r invalid}
+captain <- remove_invalid(captain, c("ymd", "latitude", "longitude", "E"))
+```
+
+A record without catch and without effort has no information. A record with
+catch but no effort has no catch rate: SEAPODYM can still remove its catch from
+the population, so it is kept apart rather than lost.
+
+```{r dummy}
+captain <- remove_zero_fisheries(captain, catch_cols = n_cols, effort_col = "E")
+res <- remove_dummy_fisheries(captain, catch_cols = n_cols, effort_col = "E", return_dummy = TRUE)
+captain <- res$data
+nrow(res$dummy)
+```
+
+## Hooks between floats
+
+The threshold above which a value is an error depends on the data. Look for a gap
+in the distribution, by flag or by vessel with `facet_col`:
+
+```{r hbf_plot, fig.height = 3}
+plot_hbf_histogram(captain, candidate_ceilings = hbf_threshold_cap)
+```
+
+`treat_hbf()` sets the values out of range to `NA` and gives the reason in
+`hbf_outlier`. The record is kept, as its effort and catch are still valid.
+
+```{r hbf}
+captain <- treat_hbf(captain, hbf_col = "hbf", threshold = hbf_threshold_cap)
+table(captain$hbf_outlier)
+```
+
+## Duplicates
+
+`remove_duplicates()` removes the rows that are identical in every column, here
+those returned twice by the query. A set typed twice has two identifiers: it is
+only found when the identifier is left out. Trailing spaces in the vessel names
+have to be removed first, or the two rows would differ.
+
+```{r duplicates}
+captain <- remove_duplicates(captain)
+captain <- trim_vesselname(captain, "vesselname")
+n0 <- nrow(captain)
+captain <- distinct(captain, across(-set_uid), .keep_all = TRUE)
+report_removal(n0 - nrow(captain), n0, "same set typed twice")
+```
+
+## Masks
+
+The package has the sea cells of the Pacific at 1 and 5 degrees.
+`apply_pacific_mask()` keeps the records in these cells. To work on one stock,
+filter the table of cells first.
+
+```{r pacific_mask}
+pmask_lookup  <- readRDS(system.file("extdata/masks/pmask_lookup.RDS", package = "seafisheries"))
+p5mask_lookup <- readRDS(system.file("extdata/masks/p5mask_lookup.RDS", package = "seafisheries"))
+captain <- apply_pacific_mask(captain, "latCent", "lonCent", pmask_lookup)
+```
+
+```{r mask_map}
+ggplot(pmask_lookup) +
+	geom_tile(aes(lonCent, latCent), fill = "lightblue") +
+	map_bg() +
+	coord_labels() +
+	coord_fixed(xlim = lon_range, ylim = lat_range) +
+	customTheme()
+```
+
+`lon_range` and `lat_range` are the limits of this domain. A config can define
+its own, to give to the functions that take limits, such as `filter_bounding_box()`.
+The maps and `apply_pacific_mask()` always use those of the package. `map_bg()`,
+`coord_labels()` and `customTheme()` can be added to any map. For the axis labels
+alone, use `lon_format()` and `lat_format()`.
+
+`apply_temperature_mask()` removes the records in water too cold for the species.
+The mask is a table of monthly temperatures. Records without a temperature are
+kept, and counted:
+
+```{r temperature_mask}
+temperature <- data.frame(ymd = as.Date("2001-01-15"), latCent = c(-30.5, -48.5),
+						  lonCent = 170.5, temperature = c(22, 8))
+mask_file <- tempfile(fileext = ".RDS")
+saveRDS(temperature, mask_file)
+
+sets <- data.frame(ymd = as.Date(c("2001-01-03", "2001-01-20", "2030-01-01")),
+				   latCent = c(-30.5, -48.5, -30.5), lonCent = 170.5)
+apply_temperature_mask(sets, mask_file, min_temp = min_temp, lat_col = "latCent",
+					   lon_col = "lonCent", date_col = "ymd")
+```
+
+The package has a mask for 1959 to 2022, at
+`system.file("extdata/masks/temp_mask.RDS", package = "seafisheries")`. It is in a
+more compact format, described in `?apply_temperature_mask`. The albacore workflow does not use it
+(`use_temperature_mask` in the config).
+
+## Extreme values
+
+`remove_outliers_sd()` removes the values far from the mean of a column. It
+ignores the fishery, the place and the season, and can remove real changes of
+practice: look at what it removes before using it. The albacore workflow uses the
+Hampel filter instead (see `vignette("seapodym")`).
+
+```{r outliers}
+nrow(captain) - nrow(remove_outliers_sd(captain, "E", n_sd = 4))
+```
+
+## All the steps at once {#wrapper}
+
+`process_catch_data()` runs `remove_invalid()`, `treat_hbf()` (with `gear = "L"`),
+the two removals of dummy and empty records, `trim_vesselname()`,
+`remove_duplicates()` and `apply_pacific_mask()`:
+
+```{r wrapper}
+observer <- process_catch_data(observer,
+	required_cols  = c("ymd", "latitude", "longitude", "E"),
+	catch_cols     = n_cols,
+	effort_col     = "E",
+	lat_col        = "latCent",
+	lon_col        = "lonCent",
+	pmask_lookup   = pmask_lookup,
+	gear           = "L",
+	hbf_threshold  = hbf_threshold_obs,
+	vesselname_col = "vesselname")
+```
+
+# Operational records
+
+Some sets have both a logbook and an observer. The observer record is kept:
+
+```{r merge_sources}
+operational <- captain |>
+	anti_join(observer, by = c("flag", "vesselname", "ymd", "latCent", "lonCent")) |>
+	bind_rows(observer)
+c(captain = nrow(captain), observer = nrow(observer), operational = nrow(operational))
+```
+
+A missing weight is replaced by the number of fish multiplied by the mean weight
+of a fish. The mean is taken over all records here. The workflow takes it over
+the same month and 5 degree cell.
+
+```{r weights}
+for (s in species_all) {
+	n <- operational[[paste0(s, "_n")]]
+	w <- operational[[paste0(s, "_w")]]
+	known <- !is.na(w)
+	operational[[paste0(s, "_w")]][!known] <- n[!known] * sum(w[known]) / sum(n[known])
+}
+```
+
+The sets are summed per vessel, month and 1 degree cell. `set_ids` keeps the sets
+of each record. It is used later to give a fishery to the length samples.
+
+```{r monthly}
+operational <- operational |>
+	mutate(ymd = make_date(year(ymd), month(ymd), 15)) |>
+	group_by(flag, vesselname, ymd, latCent, lonCent) |>
+	mutate(row_id = cur_group_id()) |>
+	ungroup()
+set_ids <- as.data.frame(operational[, c("row_id", "set_uid")])
+
+records <- operational |>
+	group_by(row_id, flag, vesselname, ymd, latitude = latCent, longitude = lonCent) |>
+	summarise(across(all_of(c("E", n_cols, w_cols)), sum),
+			  mean_hbf = if (all(is.na(hbf))) NA_real_ else mean(hbf, na.rm = TRUE),
+			  .groups = "drop") |>
+	mutate(hbf_outlier = ifelse(is.na(mean_hbf), "missing", "valid"), latAbs = abs(latitude)) |>
+	as.data.frame()
+```
+
+This is the table to cluster with longlineTypology. The next vignettes start from
+it, with `mock_fisheries_data(processed = TRUE)`:
+
+```{r processed}
+processed <- mock_fisheries_data(processed = TRUE)
+all.equal(records, processed$records)
+```
+
+# Raised data
+
+The raised data cover the whole fleet, with or without logbooks, per flag, month
+and 5 degree cell. Their position is the south-west corner of the cell:
+
+```{r raised}
+raised <- mock$EC_LL_rai |>
+	tidy_catch("mt", 1) |>
+	transmute(flag = FLAG_CODE, ymd = make_date(YY, MM, 15), latitude = LAT_SHORT,
+			  longitude = LON_SHORT, E = HHOOKS, across(all_of(c(n_cols, w_cols)))) |>
+	convert_coordinates_df() |>
+	mutate(latCent = latitude + 2.5, lonCent = longitude + 2.5) |>
+	process_catch_data(c("ymd", "latitude", "longitude", "E"), n_cols, "E",
+					   "latCent", "lonCent", p5mask_lookup)
+summarise_region(raised, "latCent", "lonCent", "alb_w")
+```
+
+`summarise_region()` sums a column in the areas of the western and central
+Pacific (WCPFC) and eastern Pacific (EPO) commissions. `region_from_coords()`
+gives the area of any position.
+
+# Purse seine {#school}
+
+Purse seine effort and catch have a school type instead of the HBF. The codes are
+in `school_type_lookup`:
+
+```{r school_table}
+knitr::kable(school_type_lookup)
+```
+
+`treat_school()` recodes to -1 the missing values and the codes out of this
+list. `process_catch_data()` calls it with `gear = "S"`.
+
+```{r school}
+treat_school(data.frame(school = c(1, 4, NA, 99)))
+```
+
+Length data have letters. `convert_school_letters()` gives the numeric code,
+and `treat_school()` handles the letters without one:
+
+```{r school_letters}
+seine <- filter(mock$LF_agg, GR == "S")
+seine <- seine |>
+	convert_school_letters(school_col = "SCHTYPE_ID") |>
+	treat_school()
+table(letter = seine$SCHTYPE_ID, code = seine$school)
+```
+
+# Measured lengths
+
+`LF_tufman` has one row per fish measured by an observer or at port.
+
+```{r lengths}
+lengths <- mock$LF_tufman |>
+	filter(sp_code == species) |>
+	rename(flag = flag_id, ymd = measure_date)
+knitr::kable(planted[planted$table == "LF_tufman", -1], row.names = FALSE)
+```
+
+The code gives how the fish was measured. `UF` is the standard, from the upper jaw
+to the caudal fork. `infer_len_code_from_trip()` fills a missing code when all the
+other fish of the trip have the same one:
+
+```{r len_code}
+lengths <- infer_len_code_from_trip(lengths, id_col = "id")
+```
+
+`standardize_length_code()` converts the other measurements to `UF`, with the
+conversion `UF = a * len^b`. **The default coefficients are those of yellowfin**:
+
+```{r standardize}
+yft <- filter(mock$LF_tufman, sp_code == "YFT")
+yft <- standardize_length_code(yft)
+```
+
+For another species give its coefficients in `conv`, one element per code. The ones
+below are made up:
+
+```{r standardize_other}
+standardize_length_code(data.frame(len = c(80, 80), len_code = c("SD", "UF")),
+						conv = list(SD = c(a = 1.2, b = 1)))
+```
+
+In a workflow they are in the config (`len_conversion`). There are none for
+albacore, so nothing is converted and the lengths with another code are removed:
+
+```{r len_filter}
+lengths <- standardize_length_code(lengths, conv = len_conversion)
+lengths <- filter_valid_categories(lengths, "len_code", "UF")
+n0 <- nrow(lengths)
+lengths <- filter(lengths, len >= lf_len_range[1], len <= lf_len_range[2])
+report_removal(n0 - nrow(lengths), n0, "length out of range")
+```
+
+`customRound()` rounds lengths with decimals: unlike `round()`, it always rounds
+halves away from zero.
+
+```{r custom_round}
+rbind(round = round(c(90.5, 91.5)), customRound = customRound(c(90.5, 91.5)))
+```
+
+## Lengths and effort and catch records {#matching}
+
+The last part of `longline.qmd` gives a mean length to each operational record.
+It is written in the workflow, not in the package. For each record it takes the
+first source available:
+
+1. the observer sample of the same vessel and day;
+2. the next port sample of the same trip, shared between the sets of the trip
+   according to their catch;
+3. the other observer samples of the trip;
+4. the aggregated samples of the same flag, area, quarter and year;
+5. the same samples, all years together.
+
+`len_source` keeps the origin. This length is only needed by clustering scenarios
+with the token `len`. The links between samples and records (sources 1 and 2) are
+also used in `LL_fisheries.qmd` to give a fishery to the measured fish.
+
+# Aggregated length frequencies
+
+`LF_agg` has one row per sample and length class. `ASTRAT` is the size of the
+cell of the sample, and `LSTRAT` the width of the length class.
+
+```{r lf_agg}
+lf <- mock$LF_agg |>
+	filter(SP_ID == species, GR == "L") |>
+	rename(yr = YR, qtr = QTR, mm = MON, flag = FLAG_ID, latitude = LAT_SHORT,
+		   longitude = LON_SHORT, len = LEN, count = FREQ) |>
+	convert_coordinates_df()
+
+astrat_lookup <- data.frame(
+	ASTRAT     = c("5", "0", "F", "T", "A", "1"),
+	lon_offset = c(2.5, 5, 5, 10, 5, 0.5),
+	lat_offset = c(2.5, 5, 2.5, 5, 2, 0.5))
+knitr::kable(planted[planted$table == "LF_agg", -1], row.names = FALSE)
+```
+
+The steps are the following:
+
+```{r lf_steps}
+# month from the quarter when it is missing
+lf_clean <- fill_missing_month(lf, mm_col = "mm", qtr_col = "qtr")
+lf_clean <- remove_invalid(lf_clean, c("latitude", "longitude", "len"))
+# centre of the cell, from the corner and the cell size
+lf_clean <- filter_valid_categories(lf_clean, "ASTRAT", astrat_lookup$ASTRAT)
+lf_clean <- compute_grid_center(lf_clean, "ASTRAT", astrat_lookup, "longitude", "latitude")
+lf_clean <- filter_bounding_box(lf_clean, "latCent", "lonCent", lat_range, lon_range)
+# lengths with decimals, and samples with too few length classes
+sample_cols <- c("yr", "qtr", "flag", "latCent", "lonCent", "ASTRAT", "LSTRAT")
+lf_clean <- floor_lf_lengths(lf_clean, sample_cols)
+lf_clean <- remove_sparse_lf_samples(lf_clean, sample_cols, min_bins = lf_min_bins)
+```
+
+`process_lf_data()` runs them together:
+
+```{r lf_wrapper}
+lf_wrapper <- process_lf_data(lf,
+	required_cols = c("latitude", "longitude", "len"),
+	strat_col     = "ASTRAT",
+	valid_strat   = astrat_lookup$ASTRAT,
+	strat_lookup  = astrat_lookup,
+	lon_col       = "longitude",
+	lat_col       = "latitude",
+	lat_range     = lat_range,
+	lon_range     = lon_range,
+	group_cols    = sample_cols,
+	min_bins      = lf_min_bins)
+all.equal(lf_clean, lf_wrapper)
+```
+
+`bin_to_1cm()` splits the wider length classes into classes of 1 cm. The number
+of fish does not change:
+
+```{r bins}
+lf_1cm <- bin_to_1cm(lf_clean)
+c(before = sum(lf_clean$count), after = sum(lf_1cm$count))
+```
+
+# Processing report
+
+`processing_report()` makes a PDF from the records removed at each step, the
+console messages and any table worth keeping. The function below runs a cleaning
+function and records the rows before and after it, with its messages:
+
+```{r run_step}
+steps <- NULL
+messages <- list()
+run_step <- function(df, dataset, step, fun, ...) {
+	text <- capture.output(out <- fun(df, ...))
+	steps <<- rbind(steps, data.frame(dataset, step, n_in = nrow(df), n_out = nrow(out)))
+	messages[[paste(dataset, step, sep = " | ")]] <<- text
+	out
+}
+lf_report <- lf |>
+	run_step("LF_agg", "remove_invalid", remove_invalid, c("latitude", "longitude", "len")) |>
+	run_step("LF_agg", "valid ASTRAT", filter_valid_categories, "ASTRAT", astrat_lookup$ASTRAT)
+steps
+```
+
+The report reads a file with these elements:
+
+```{r diagnostics}
+diag_file <- file.path(tempdir(), "processing_diagnostics.RDS")
+saveRDS(list(species = "ALB", request_tag = "mock", rendered = Sys.time(),
+			 steps = steps, messages = messages, tables = list(planted = planted)), diag_file)
+```
+
+```{r report, eval = FALSE}
+processing_report(diag_file)   # needs LaTeX, e.g. tinytex::install_tinytex()
+```
+
+The workflows use a more complete version, `runStep()` in
+`workflows/R/diag_helpers.R`, which also records the warnings.

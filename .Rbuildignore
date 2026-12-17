@@ -1,4 +1,8 @@
 ^seafisheries\.Rproj$
 ^\.Rproj\.user$
 ^LICENSE\.md$
-^R/data-raw$
+^data-raw$
+^workflows$
+^outputs$
+^precommit_check\.R$
+^[^/]*\.zip$

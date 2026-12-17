@@ -132,26 +132,6 @@ extrapolateRaisedWeights <- function(df, tiers, min_fish) {
 	}
 	df
 }
-
-# Length code conversion to UF: UF = a * len^b, coefficients per code from
-# config (len_conversion). Same as standardize_length_code(), whose
-# coefficients are fixed (YFT).
-convertLenCode <- function(df, conv, len_col = "len", code_col = "len_code") {
-	n_conv <- c()
-	for (code in names(conv)) {
-		i <- which(df[[code_col]] == code)
-		df[[len_col]][i] <- customRound(conv[[code]][["a"]] * as.numeric(df[[len_col]][i])^conv[[code]][["b"]])
-		df[[code_col]][i] <- "UF"
-		n_conv[code] <- length(i)
-	}
-	if (sum(n_conv) > 0) {
-		cat(sum(n_conv), " lengths converted to UF (",
-			paste(names(n_conv), n_conv, sep = ": ", collapse = ", "), "): ",
-			round(sum(n_conv) / nrow(df) * 100, 2), "% of data\n", sep = "")
-	}
-	df
-}
-
 ```
 
 # Geo referenced catch effort data - Operational
@@ -492,7 +472,7 @@ LF_dat <- LF_dat |>
 # must not be relabelled UF from its trip-mates
 LF_dat <- runStep(LF_dat, "LF_opr", "infer_len_code_from_trip", infer_len_code_from_trip,
 				  valid_codes = c("UF", "SD", "US", "PS"))
-LF_dat <- runStep(LF_dat, "LF_opr", "convert length codes to UF", convertLenCode,
+LF_dat <- runStep(LF_dat, "LF_opr", "convert length codes to UF", standardize_length_code,
 				  conv = len_conversion)
 LF_dat <- runStep(LF_dat, "LF_opr", "len_code == UF", filter_valid_categories,
 				  col = "len_code", valid_values = "UF")

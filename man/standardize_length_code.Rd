@@ -2,9 +2,15 @@
 % Please edit documentation in R/fisheries_data.R
 \name{standardize_length_code}
 \alias{standardize_length_code}
-\title{Standardize length measurement codes to Upper Jaw to Caudal Fork (UF)}
+\title{Convert length measurements to Upper Jaw to Caudal Fork (UF)}
 \usage{
-standardize_length_code(df, len_col = "len", code_col = "len_code")
+standardize_length_code(
+  df,
+  len_col = "len",
+  code_col = "len_code",
+  conv = list(SD = c(a = 3.951, b = 0.8369), US = c(a = 3.951, b = 0.8369), PS = c(a =
+    11.385, b = 0.6619))
+)
 }
 \arguments{
 \item{df}{A dataframe.}
@@ -12,17 +18,34 @@ standardize_length_code(df, len_col = "len", code_col = "len_code")
 \item{len_col}{Character; name of the length column. Default "len".}
 
 \item{code_col}{Character; name of the length-code column. Default "len_code".}
+
+\item{conv}{Named list of coefficients, one element per code to convert, each
+a vector \code{c(a = , b = )}. Default: yellowfin, for the codes SD, US (same as
+SD) and PS. An empty list converts nothing.}
 }
 \value{
-\code{df} with \code{len_col} converted to UF-equivalent lengths and
-\code{code_col} set to "UF" for rows that were converted.
+\code{df} with the converted lengths in \code{len_col}, and "UF" in \code{code_col}
+for these rows.
 }
 \description{
-Converts SD/US and PS-coded lengths to UF using the allometric conversions
-from the "Project 90 update" (US treated as equivalent to SD). UF values
-are left unchanged. Codes outside c("UF","SD","US","PS") are left as-is --
-run \code{infer_len_code_from_trip()} first to recover some of those from trip
-context, and \code{filter_valid_categories()} afterwards to drop what's left.
+Converts lengths measured in another way to UF, with the allometric
+conversion \code{UF = a * len^b}, rounded to the nearest cm. The coefficients
+depend on the species. The default ones are those of \strong{yellowfin}
+(Macdonald et al. 2020, WCPFC-SC16-ST-IP-06, Table A2): give \code{conv} for any
+other species.
+}
+\details{
+Codes that are not in \code{conv} are left as they are. Run
+\code{\link[=infer_len_code_from_trip]{infer_len_code_from_trip()}} before to recover missing codes, and
+\code{\link[=filter_valid_categories]{filter_valid_categories()}} after to remove the lengths that are still not UF.
+}
+\examples{
+df <- data.frame(len = c(100, 80, 60), len_code = c("UF", "SD", "XX"))
+standardize_length_code(df)
+
+# other coefficients (made up)
+standardize_length_code(df, conv = list(SD = c(a = 1.2, b = 1)))
+
 }
 \seealso{
 Other cleaning steps:

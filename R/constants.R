@@ -5,11 +5,12 @@
 #'
 #' @format Numeric vectors of length 2: c(min, max)
 #' @examples
-#' # Use defaults
-#' data %>% filter(lon >= lon_range[1], lon <= lon_range[2])
+#' df <- data.frame(lon = c(80, 150, 200))
+#' df[df$lon >= lon_range[1] & df$lon <= lon_range[2], , drop = FALSE]
 #'
-#' # Override for specific region
-#' lon_range <- c(120, 200)
+#' # Other limits can be used in a script
+#' lon_range <- c(120, 180)
+#' df[df$lon >= lon_range[1] & df$lon <= lon_range[2], , drop = FALSE]
 #' @export
 lon_range <- c(89.5, 288.5)
 

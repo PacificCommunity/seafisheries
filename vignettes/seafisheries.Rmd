@@ -1,0 +1,241 @@
+---
+title: "Getting started"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Getting started}
+  %\VignetteEncoding{UTF-8}
+  %\VignetteEngine{knitr::rmarkdown}
+---
+
+```{r knit_options, include = FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.width = 7, fig.height = 4,
+					  message = FALSE, warning = FALSE)
+```
+
+seafisheries turns raw tuna fisheries data (effort and catch, length
+frequencies) into the fisheries input files of the SEAPODYM model. This vignette
+goes from raw longline logbooks to an effort and catch file with the main
+functions only, then explains how the albacore workflow is organised and how to
+write a workflow for another species.
+
+Each part has its own vignette:
+
+| Vignette | Content |
+|:---|:---|
+| `vignette("cleaning")` | every cleaning step, for effort and catch and for lengths |
+| `vignette("fisheries")` | longline fisheries: clusters, records with missing variables, raised data |
+| `vignette("seapodym")` | outlier filter, model grid and mask, writing and reading the SEAPODYM files |
+
+# The data
+
+```{r data}
+library(seafisheries)
+library(dplyr)
+library(lubridate)
+
+mock <- mock_fisheries_data()
+sapply(mock, nrow)
+```
+
+`mock_fisheries_data()` simulates the raw tables downloaded by
+`workflows/sql_queries.R`, with the same table and column names. The data are
+made up. Errors are planted in them, and their number is known:
+
+```{r planted}
+knitr::kable(attr(mock, "planted"))
+```
+
+# Parameters
+
+The choices specific to a species are in a config file, not in the code: domain,
+thresholds, number of clusters, model grid. The mock data have their own, with the
+same parameters as the one of the albacore workflow. All the vignettes use it.
+
+```{r config}
+source(system.file("extdata/config_mock.R", package = "seafisheries"))
+species
+str(stock_domain)
+```
+
+`lat_range` and `lon_range` are the centres of the first and last 1 degree cells
+of this domain.
+
+# Standard names
+
+The raw tables come from different databases and have different names and units.
+The first step of a workflow is to give them the names used in the whole package.
+
+| Column | Content |
+|:---|:---|
+| `flag`, `vesselname` | flag and name of the vessel |
+| `ymd` | date. The 15th of the month for monthly data |
+| `latitude`, `longitude` | position in decimal degrees, longitudes from 0 to 360 |
+| `latCent`, `lonCent` | centre of the grid cell of the record |
+| `E` | effort (hundreds of hooks for longline) |
+| `<species>_n`, `<species>_w` | catch in number of fish and in metric tons |
+| `hbf` | hooks between floats, for longline |
+
+The species are `yft` (yellowfin), `bet` (bigeye), `alb` (albacore), `skj`
+(skipjack) and `oth` (all the others).
+
+```{r rename}
+n_cols <- paste0(species_all, "_n")
+w_cols <- paste0(species_all, "_w")
+
+logbooks <- mock$EC_LL_captain |>
+	filter(activity_id == 1) |>                       # fishing sets only
+	rename_with(~ sub("_kg$", "_w", .x)) |>
+	mutate(across(all_of(n_cols), ~ coalesce(.x, 0)),  # species not caught: no catch row
+		   across(all_of(w_cols), ~ coalesce(.x, 0) / 1000)) |>
+	transmute(set_uid = paste0("cap_", log_set_id), flag = flag_id, vesselname, ymd = logdate,
+			  latitude = latd, longitude = lond, E = hooks_n / 100, hbf = hk_bt_flt_n,
+			  across(all_of(c(n_cols, w_cols))))
+```
+
+For simplicity a missing weight is set to 0 here. `vignette("cleaning")` shows
+how to fill it.
+
+# Cleaning
+
+`process_catch_data()` runs the cleaning steps and prints what each one removes.
+
+```{r clean}
+pmask_lookup <- readRDS(system.file("extdata/masks/pmask_lookup.RDS", package = "seafisheries"))
+
+logbooks <- logbooks |>
+	convert_coordinates_df() |>
+	mutate(latCent = roundTo.5(latitude), lonCent = roundTo.5(longitude))
+
+clean <- process_catch_data(logbooks,
+	required_cols  = c("ymd", "latitude", "longitude", "E"),
+	catch_cols     = n_cols,
+	effort_col     = "E",
+	lat_col        = "latCent",
+	lon_col        = "lonCent",
+	pmask_lookup   = pmask_lookup,
+	gear           = "L",
+	hbf_threshold  = hbf_threshold_cap,
+	vesselname_col = "vesselname")
+```
+
+The sets are then summed per vessel, month and 1 degree cell:
+
+```{r monthly}
+records <- clean |>
+	group_by(flag, vesselname, ymd = floor_date(ymd, "month") + 14,
+			 latitude = latCent, longitude = lonCent) |>
+	summarise(across(all_of(c("E", n_cols, w_cols)), sum), mean_hbf = mean(hbf, na.rm = TRUE),
+			  .groups = "drop") |>
+	mutate(mean_hbf = ifelse(is.nan(mean_hbf), NA, mean_hbf),
+		   hbf_outlier = ifelse(is.na(mean_hbf), "missing", "valid"),
+		   latAbs = abs(latitude)) |>
+	as.data.frame()
+nrow(records)
+```
+
+# Fisheries
+
+SEAPODYM needs fisheries with a stable catchability. For longline they are the
+clusters found by the
+[longlineTypology](https://github.com/PacificCommunity/longlineTypology) package.
+`assign_fisheries()` gives a fishery to every record, including those without HBF.
+The clustering settings are sized for the mock data (see
+`vignette("longlineTypology", package = "longlineTypology")`).
+
+```{r fisheries}
+clusters <- longlineTypology::runClustering(records, "sp_hbf_latabs", species = "alb", n_pc = 3,
+											sample_no = 300, kmeans_set = 10, max_k = 8, B = 10,
+											verbose = FALSE)
+fisheries <- assign_fisheries(records, clusters, k = k_opr)
+records$f <- fisheries$cluster
+table(fishery = fisheries$cluster, source = fisheries$source)
+```
+
+```{r map, fig.height = 5.5}
+plot_fisheries_map(records, fill_col = "alb_w", lat_col = "latitude", lon_col = "longitude",
+				   facet_col = "f", fill_label = "Albacore (mt)")
+```
+
+# SEAPODYM file
+
+```{r seapodym}
+ec <- records |>
+	transmute(f, yr = year(ymd), mm = month(ymd), dd = 15, gr = "L",
+			  lat = latitude, lon = longitude, res = 1, E, C = alb_w) |>
+	arrange(f, yr, mm)
+
+ec_file <- file.path(tempdir(), "alb_catch.txt")
+format_EC(ec, ec_file)
+readLines(ec_file, n = 6)
+```
+
+The first lines give the number of fisheries and the number of records of each.
+
+# The albacore workflow
+
+The folder `workflows/` of the
+[repository](https://github.com/PacificCommunity/seafisheries) is not installed
+with the package. It holds the complete processing of albacore: the same steps
+as above, with all the data sources, the length data and the diagnostics.
+
+| Step | Document | Main functions | Vignette |
+|:---|:---|:---|:---|
+| Download the raw tables | `sql_queries.R` | none (SQL) | this one |
+| Parameters of the species | `config/config_alb.R` | none | this one |
+| Clean the longline data | `alb/longline.qmd` | `convert_coordinates_df()`, `remove_*()`, `treat_hbf()`, `apply_pacific_mask()`, `process_lf_data()` | `cleaning` |
+| Cluster the longline records | longlineTypology | `runClustering()` | `fisheries` |
+| Define the longline fisheries | `alb/LL_fisheries.qmd` | `apply_clusters()`, `fit_assignment()`, `assign_records()`, `reconcile_delta()`, `split_delta()`, `apply_hampel()` | `fisheries`, `seapodym` |
+| Process the other gears | `alb/other.qmd` | same cleaning functions | `cleaning` |
+| Write the SEAPODYM files | `alb/format_seapodym.qmd` | `make_seapodym_grid()`, `apply_seapodym_mask()`, `format_EC()`, `format_LF()` | `seapodym` |
+
+The documents call the cleaning functions one by one rather than
+`process_catch_data()`, to record what each step removes.
+
+## Running it on the mock data {#mock-run}
+
+The mock tables can replace the SQL download, to follow the whole workflow
+without access to the database. From the root of a copy of the repository, save
+the tables and make a copy of the documents that reads the mock config:
+
+```{r mock_files, eval = FALSE}
+dir.create("data-raw/sql/mock", recursive = TRUE)
+for (name in setdiff(names(mock), "truth"))
+	saveRDS(mock[[name]], file.path("data-raw/sql/mock", paste0(name, ".RDS")))
+
+dir.create("workflows/mock")
+for (doc in list.files("workflows/alb", pattern = "qmd$")) {
+	text <- readLines(file.path("workflows/alb", doc))
+	text <- sub('here::here("workflows", "config", "config_alb.R")',
+				'system.file("extdata/config_mock.R", package = "seafisheries")', text, fixed = TRUE)
+	writeLines(text, file.path("workflows/mock", doc))
+}
+```
+
+Render `workflows/mock/longline.qmd`, then cluster its output:
+
+```{r mock_cluster, eval = FALSE}
+clusters <- longlineTypology::runClustering(file.path(save_folder, "LL_EC_LF_mm.RDS"),
+											"sp_hbf_latabs", species = "alb", n_pc = 3,
+											sample_no = 300, kmeans_set = 10, max_k = 8, B = 10)
+dir.create(dirname(cluster_file), recursive = TRUE)
+saveRDS(clusters, cluster_file)
+```
+
+Then render `LL_fisheries.qmd`, `other.qmd` and `format_seapodym.qmd`. The
+SEAPODYM files are in `data-raw/seapodym/mock/`. Nothing is written in the folders
+of the albacore workflow.
+
+## Writing a workflow for another species
+
+1. Copy `config_alb.R` to `config_<species>.R` and the folder `alb/` to
+   `<species>/`. In each document, change the line that reads the config.
+2. In the config, set the species, the stock domain, the plausible lengths
+   (`lf_len_range`), the length bins and the SEAPODYM grid and mask. Check the
+   HBF thresholds on your data with `plot_hbf_histogram()`.
+3. Download the data. With another database, only the raw tables have to change:
+   give them the columns of the mock tables and the documents can be used as
+   they are.
+4. Cluster the longline records, with the species as the focal species, and set
+   `cluster_file` and `k_opr`.
+5. Read the report of each step before going to the next one: the number of
+   records removed is the first sign that a parameter does not suit the species.

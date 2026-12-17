@@ -12,7 +12,6 @@ process_catch_data(
   lat_col,
   lon_col,
   pmask_lookup,
-  effort_sd_n = 3,
   gear = NULL,
   hbf_col = "hbf",
   hbf_threshold = 50,
@@ -34,8 +33,6 @@ summed when checking dummy/zero fisheries.}
 \item{lat_col, lon_col}{Character; names of the grid-center lat/lon columns.}
 
 \item{pmask_lookup}{A lookup dataframe with columns \code{latCent}, \code{lonCent}.}
-
-\item{effort_sd_n}{Numeric; SD cutoff for effort outlier removal. Default 3.}
 
 \item{gear}{Character or NULL; "L" for longline, "S" for purse seine, or
 NULL (default) to skip the gear-specific step entirely.}
@@ -64,8 +61,7 @@ dataframe) and \code{dummy_fisheries} (the removed dummy-fishery rows).
 \description{
 Runs \code{\link[=remove_invalid]{remove_invalid()}}, an optional gear-specific step,
 \code{\link[=remove_dummy_fisheries]{remove_dummy_fisheries()}}, \code{\link[=remove_zero_fisheries]{remove_zero_fisheries()}},
-\code{\link[=remove_outliers_sd]{remove_outliers_sd()}}, an optional vessel-name trim,
-\code{\link[=remove_duplicates]{remove_duplicates()}}, and \code{\link[=apply_pacific_mask]{apply_pacific_mask()}} in sequence. Each step
+an optional vessel-name trim, \code{\link[=remove_duplicates]{remove_duplicates()}}, and \code{\link[=apply_pacific_mask]{apply_pacific_mask()}} in sequence. Each step
 prints its own removal report as it runs.
 }
 \details{

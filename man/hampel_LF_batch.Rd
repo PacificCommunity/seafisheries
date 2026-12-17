@@ -4,7 +4,14 @@
 \alias{hampel_LF_batch}
 \title{Hampel filter for length-frequency mean-length observations, applied per region}
 \usage{
-hampel_LF_batch(df, month_window, k, mad_scale = 1.4826, what = "mean_len")
+hampel_LF_batch(
+  df,
+  month_window,
+  k,
+  mad_scale = 1.4826,
+  what = "mean_len",
+  min_points = 3
+)
 }
 \arguments{
 \item{df}{A dataframe with columns \code{region}, \code{date}, and whatever \code{what}
@@ -19,6 +26,11 @@ names (same as \code{ref_data} inside \code{\link[=apply_hampel]{apply_hampel()}
 
 \item{what}{Character; name of the column in \code{df} to test for outliers.
 Default "mean_len".}
+
+\item{min_points}{Integer; minimum number of observations in the window,
+including the one tested. With fewer, the observation is not tested and is
+kept. With few observations the MAD can be very small by chance, and normal
+values flagged. Default 3.}
 }
 \value{
 \code{df} with \code{outlier} (logical), \code{n_points} (reference points

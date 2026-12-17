@@ -1,0 +1,272 @@
+---
+title: "Writing the SEAPODYM files"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Writing the SEAPODYM files}
+  %\VignetteEncoding{UTF-8}
+  %\VignetteEngine{knitr::rmarkdown}
+---
+
+```{r knit_options, include = FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.width = 7, fig.height = 4,
+					  message = FALSE, warning = FALSE)
+```
+
+This vignette filters the outliers of each fishery and writes the two fisheries
+files of SEAPODYM: effort and catch, and length frequencies. It follows the end of
+`workflows/alb/LL_fisheries.qmd` and `workflows/alb/format_seapodym.qmd`.
+
+```{r data}
+library(seafisheries)
+library(dplyr)
+library(tidyr)
+library(lubridate)
+library(ggplot2)
+
+source(system.file("extdata/config_mock.R", package = "seafisheries"))
+mock <- mock_fisheries_data(processed = TRUE)
+records <- mock$records
+```
+
+To keep this vignette independent of the clustering, the fishery of a record is
+its simulated strategy. With real data it comes from `assign_fisheries()` (see
+`vignette("fisheries")`).
+
+```{r fishery}
+strategies <- c("alb_shallow", "alb_deep", "yft", "bet_deep")
+truth <- mock$set_ids |>
+	left_join(mock$truth, by = "set_uid") |>
+	distinct(row_id, .keep_all = TRUE)
+records$f <- match(truth$strategy[match(records$row_id, truth$row_id)], strategies)
+```
+
+# Effort and catch
+
+The effort and catch of a fishery need these columns: fishery (`f`), date, gear
+(`gr`), centre of the cell (`lat`, `lon`), size of the cell in degrees (`res`),
+effort (`E`) and catch of the species (`C`).
+
+```{r ec}
+ec <- records |>
+	transmute(f, yr = year(ymd), mm = month(ymd), dd = 15, gr = "L",
+			  lat = latitude, lon = longitude, res = 1, E, C = alb_w) |>
+	mutate(CPUE = C / E)
+```
+
+## Hampel filter
+
+Each CPUE is compared with those of the same fishery and month, within
+`year_window` years and `radius_km` km. Above the median plus `k` times the
+median absolute deviation (MAD), it is brought down to this limit.
+
+```{r hampel_ec}
+ec <- apply_hampel(ec, type = "CE", year_window = hampel_EC$year_window,
+				   radius_km = hampel_EC$radius_km, k = hampel_EC$k)
+```
+
+No record is removed and the catch does not change: the effort is increased
+(`adjusted_E`), as it is the less reliable of the two. The mock data have
+logbooks with an effort 100 times too low:
+
+```{r hampel_ec_table}
+ec |>
+	filter(is_adjusted) |>
+	arrange(E) |>
+	select(f, yr, mm, E, adjusted_E, C, CPUE, newvalue, n_points) |>
+	head(5) |>
+	knitr::kable(digits = 2)
+```
+
+The adjusted effort is the value at the limit, not the true effort. Only high CPUE
+are changed. With fewer than 3 neighbours (`n_points`) a record is
+kept as it is. A smaller `k` filters more: check that the records adjusted are
+errors and not good fishing.
+
+```{r hampel_ec_plot, fig.height = 4.5}
+ggplot(ec, aes(CPUE, C / adjusted_E, colour = is_adjusted)) +
+	geom_point(size = 0.8) +
+	scale_x_log10() + scale_y_log10() +
+	facet_wrap(~ f) +
+	labs(x = "CPUE before the filter", y = "CPUE after the filter", colour = "Adjusted") +
+	customTheme()
+```
+
+## Model grid and mask
+
+The grid is that of the SEAPODYM configuration: its limits (edges of the cells),
+its resolution and its mask file. The package has a Pacific mask at 1 degree.
+
+```{r grid}
+grid <- make_seapodym_grid(stock_domain$lat, stock_domain$lon, seapodym_res,
+						   mask_file = seapodym_mask_file)
+mask <- read_seapodym_mask(grid)
+table(mask$value)   # 0 = land, 1 to 3 = number of vertical layers
+```
+
+`read_parfile_grid()` reads the same information in a SEAPODYM parameter file:
+
+```{r parfile}
+parfile <- tempfile(fileext = ".xml")
+writeLines(c('<par>', '<latitudeMin value="-59"/>', '<latitudeMax value="5"/>',
+			 '<longitudeMin value="130"/>', '<longitudeMax value="290"/>',
+			 '<deltaX value="120"/>', '</par>'), parfile)
+str(read_parfile_grid(parfile)[c("lat", "lon", "res")])
+```
+
+A record is kept when at least one sea cell of the model covers it. Records with
+larger cells than the model, such as raised data, are accepted.
+
+```{r mask}
+on_land <- data.frame(f = 1, yr = 2001, mm = 1, dd = 15, gr = "L", lat = -25.5, lon = 135.5,
+					  res = 1, E = 10, C = 1)
+ec_out <- ec |>
+	mutate(E = adjusted_E) |>
+	select(f, yr, mm, dd, gr, lat, lon, res, E, C) |>
+	bind_rows(on_land) |>
+	apply_seapodym_mask(mask, grid) |>
+	arrange(f, yr, mm)
+```
+
+## File
+
+Several fleets of a fishery can share a cell and a month: their records are summed.
+
+```{r write_ec}
+ec_out <- ec_out |>
+	group_by(f, yr, mm, dd, gr, lat, lon, res) |>
+	summarise(E = sum(E), C = sum(C), .groups = "drop")
+
+ec_file <- file.path(tempdir(), "alb_catch.txt")
+format_EC(ec_out, ec_file)
+readLines(ec_file, n = 5)
+```
+
+The columns have to be in this order. `read_seapodym_EC()` reads the file back and
+warns if the number of records of the header is wrong:
+
+```{r read_ec}
+back <- read_seapodym_EC(ec_file)
+c(written = sum(ec_out$C), read = sum(back$C))
+```
+
+Catch without effort can be added as a last fishery with `E = 0`: SEAPODYM then
+only removes it from the population. The workflow puts there the dummy records of
+all gears.
+
+# Length frequencies
+
+`lengths` has the albacore measured by the observers, with the identifier of the
+set. `set_fisheries()` gives the fishery of each set, and the record gives the
+position:
+
+```{r lengths}
+sets <- set_fisheries(mock$set_ids, records[, c("row_id", "f", "latitude", "longitude")],
+					  cluster_col = "f") |>
+	filter(type == "observer")
+
+lf <- mock$lengths |>
+	inner_join(sets, by = "set_id") |>
+	mutate(yr = year(ymd), qtr = quarter(ymd), mm = month(ymd),
+		   lon_from = longitude - 0.5, lon_to = longitude + 0.5,
+		   lat_from = latitude - 0.5, lat_to = latitude + 0.5)
+```
+
+The albacore workflow also uses port samples and aggregated samples (see
+`vignette("cleaning")`).
+
+## Regions
+
+A length sample belongs to a region, given by its limits. `expand_lf_regions()`
+enlarges the regions smaller than `res` to the cell that contains them, so that
+the samples of a cell can be merged. The default is the resolution of the model.
+Cells of 5 degrees are used here, as the mock data have few samples. They are
+counted from the edges of the grid.
+
+```{r regions}
+lf <- lf |>
+	expand_lf_regions(grid, res = lf_region_res) |>
+	count(f, yr, qtr, mm, lon_from, lon_to, lat_from, lat_to, len, name = "count")
+n_distinct(lf[, c("lon_from", "lat_from")])
+```
+
+## Hampel filter
+
+For lengths the filter compares the mean length of a sample with those of the same
+fishery and region within `month_window` months. Here the outliers are removed.
+
+```{r hampel_lf}
+lf_ok <- apply_hampel(lf, type = "LF", month_window = hampel_LF$month_window, k = hampel_LF$k)
+```
+
+The mock data have one trip whose lengths were typed in inches. The samples
+removed are:
+
+```{r hampel_lf_out}
+anti_join(lf, lf_ok, by = names(lf)) |>
+	group_by(f, yr, mm) |>
+	summarise(fish = sum(count), mean_len = sum(len * count) / sum(count), .groups = "drop") |>
+	knitr::kable(digits = 1)
+```
+
+By default the filter needs at least 3 samples in the window (`min_points`). The rest of the trip typed in
+inches is in a region with fewer samples and was not removed: it is the small bump
+of fishery 2 in the figure below.
+
+The other sample, with a mean near 91 cm, is a normal one. It was removed because its
+few neighbours have almost the same mean length, which makes the MAD very small.
+Check what the filter removes, and increase `min_points`, `k` or the window if needed.
+With `min_points = 4` the normal sample is kept, but so is the error, which also has
+only 3 samples in its window:
+
+```{r hampel_lf_points, results = "hide"}
+lf_4 <- apply_hampel(lf, type = "LF", month_window = hampel_LF$month_window,
+					 k = hampel_LF$k, min_points = 4)
+```
+
+```{r hampel_lf_points_n}
+nrow(lf) - nrow(lf_4)   # rows removed
+```
+
+`hampel_CE_batch()` and `hampel_LF_batch()` do the calculation for one fishery.
+They are only needed to test the settings of the filter.
+
+```{r lf_plot}
+plot_lf_density(lf_ok)
+```
+
+## File
+
+The file has one row per sample and one column per length class. Samples are summed
+per quarter, dated in its middle month. Lengths out of the classes go to the first
+or the last one.
+
+```{r write_lf}
+lf_out <- lf_ok |>
+	mutate(len = factor(pmin(pmax(len, min_len), max_len), levels = length_bins),
+		   mm = (qtr - 1) * 3 + 2) |>
+	group_by(f, yr, qtr, mm, lon_from, lon_to, lat_from, lat_to, len) |>
+	summarise(count = sum(count), .groups = "drop") |>
+	pivot_wider(names_from = len, values_from = count, names_expand = TRUE, values_fill = 0)
+
+lf_file <- file.path(tempdir(), "alb_LF.txt")
+format_LF(lf_out, lf_file, file_regions = file.path(tempdir(), "alb_LF_regions.RDS"),
+		  length_bins = length_bins, min_len = min_len)
+```
+
+```{r read_lf}
+back <- read_seapodym_LF(lf_file)
+head(back$regions, 3)
+c(written = sum(lf_ok$count), read = sum(back$samples[, -(1:5)]))
+```
+
+The workflow also limits a sample to `lf_max_fish` fish, as large samples would
+weigh too much in the likelihood of the model.
+
+# Report
+
+`seapodym_fisheries_report()` reads the two files and makes a PDF with the map, the
+series and the lengths of each fishery. It works with any files in this format.
+
+```{r report, eval = FALSE}
+seapodym_fisheries_report(ec_file, lf_file, species = species)   # needs LaTeX
+```

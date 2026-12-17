@@ -16,11 +16,10 @@ Imports:
     ggplot2,
     maps,
     lubridate,
-    tictoc,
     purrr,
     tidyr,
     scales,
-    longlineTypology
+    longlineTypology (>= 1.0.0)
 Suggests:
     knitr,
     rmarkdown,
@@ -31,4 +30,4 @@ VignetteBuilder: knitr
 Remotes: PacificCommunity/longlineTypology
 Config/roxygen2/version: 8.0.0
 Config/testthat/edition: 3
-RoxygenNote: 7.3.1
+RoxygenNote: 8.0.0

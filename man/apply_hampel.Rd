@@ -11,7 +11,8 @@ apply_hampel(
   radius_km = NULL,
   month_window = NULL,
   k,
-  mad_scale = 1.4826
+  mad_scale = 1.4826,
+  min_points = 3
 )
 }
 \arguments{
@@ -31,6 +32,10 @@ threshold, both types.}
 
 \item{mad_scale}{Numeric; MAD-to-SD scaling constant. Default 1.4826
 (standard constant for consistency with a normal distribution).}
+
+\item{min_points}{Integer; LF only, minimum number of samples of the region
+in the window, including the one tested. Samples with fewer are kept.
+Default 3.}
 }
 \value{
 A dataframe: for "CE", \code{df} with \code{newvalue}, \code{n_points}, \code{mad},

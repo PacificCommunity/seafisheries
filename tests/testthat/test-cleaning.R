@@ -97,3 +97,55 @@ test_that("filter_bounding_box() keeps points inside the box, edges included", {
 	out <- quietly(filter_bounding_box(df, "lat", "lon", c(0, 10), c(150, 160)))
 	expect_equal(out$lat, c(0, 10))
 })
+
+test_that("apply_pacific_mask() keeps the cells of the table", {
+	mask <- data.frame(latCent = -20.5, lonCent = c(170.5, 300.5))
+	df <- data.frame(lat = -20.5, lon = c(170.5, 171.5, 300.5))
+	# 300.5 is in the table but outside lon_range
+	expect_equal(quietly(apply_pacific_mask(df, "lat", "lon", mask))$lon, 170.5)
+})
+
+test_that("apply_temperature_mask() keeps the records without a temperature", {
+	file <- tempfile(fileext = ".RDS")
+	saveRDS(data.frame(ymd = as.Date("2001-01-15"), latCent = c(-20.5, -45.5, -50.5), lonCent = 170.5,
+					   temperature = c(22, 8, NA)), file)
+	df <- data.frame(d = as.Date("2001-01-03"), lat = c(-20.5, -45.5, -50.5, 10.5), lon = 170.5)
+	out <- quietly(apply_temperature_mask(df, file, 10, "lat", "lon", "d", return_removed = TRUE))
+	expect_equal(out$data$lat, c(-20.5, -50.5, 10.5))
+	expect_equal(out$removed$lat, -45.5)
+})
+
+test_that("process_catch_data() runs the steps for each gear", {
+	df <- data.frame(E = c(10, NA, 0, 0, 10, 10, 10), C = c(1, 1, 1, 0, 2, 2, 3), hbf = c(20, 20, 20, 20, 70, 70, 20),
+					 vesselname = c("A", "A", "A", "A", "B", "B  ", "C"), latCent = -20.5,
+					 lonCent = c(rep(170.5, 6), 10.5))
+	mask <- data.frame(latCent = -20.5, lonCent = 170.5)
+	out <- quietly(process_catch_data(df, c("E", "C"), "C", "E", "latCent", "lonCent", mask, gear = "L",
+									  vesselname_col = "vesselname", return_dummy = TRUE))
+	expect_equal(out$data$vesselname, c("A", "B"))
+	expect_equal(out$data$hbf, c(20, NA))
+	expect_equal(nrow(out$dummy_fisheries), 1)
+
+	seine <- data.frame(E = 1, C = 1:2, school = c(4, 99), latCent = -20.5, lonCent = 170.5)
+	out <- quietly(process_catch_data(seine, "E", "C", "E", "latCent", "lonCent", mask, gear = "S"))
+	expect_equal(out$school, c(4, -1))
+})
+
+test_that("the compact and table masks give the same result", {
+	tab <- expand.grid(ymd = as.Date(c("2001-01-15", "2001-02-15")), latCent = c(-45.5, -20.5), lonCent = c(170.5, 171.5))
+	tab$temperature <- c(9.99, 10, 10.04, 9.94, NA, 25, 10.06, -1.2)
+	compact <- list(ymd = unique(tab$ymd), lat = unique(tab$latCent), lon = unique(tab$lonCent),
+					temperature_x10 = array(as.integer(floor(tab$temperature * 10)), c(2, 2, 2)))
+	f1 <- tempfile(); f2 <- tempfile(); saveRDS(tab, f1); saveRDS(compact, f2)
+	df <- rbind(tab[, 1:3], data.frame(ymd = as.Date("1950-01-01"), latCent = -20.5, lonCent = 170.5))
+	df$ymd <- df$ymd + 3
+	for (t in c(10, 9.9, 25.1)) {
+		a <- quietly(apply_temperature_mask(df, f1, t, "latCent", "lonCent", "ymd", return_removed = TRUE))
+		b <- quietly(apply_temperature_mask(df, f2, t, "latCent", "lonCent", "ymd", return_removed = TRUE))
+		expect_identical(a, b)
+	}
+	expect_equal(nrow(quietly(apply_temperature_mask(df, f2, 10, "latCent", "lonCent", "ymd"))), 6)
+	expect_error(apply_temperature_mask(df, f2, 10.05, "latCent", "lonCent", "ymd"), "one decimal")
+	saveRDS(list(a = 1), f2)
+	expect_error(apply_temperature_mask(df, f2, 10, "latCent", "lonCent", "ymd"), "not a temperature mask")
+})
